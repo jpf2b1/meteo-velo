@@ -301,16 +301,18 @@
             z-index: 420;
             overflow: visible;
         }
-        .trace-double-chevron {
+        .trace-direction-arrow {
             position: absolute;
             transform-origin: 50% 50%;
-            font-size: 11px;
-            font-weight: 900;
-            line-height: 1;
-            letter-spacing: -3px;
-            color: #ffffff;
-            text-shadow: 0 0 2px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.65);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
             user-select: none;
+            filter: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.95)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
+        }
+        [data-theme="dark"] .trace-direction-arrow {
+            filter: drop-shadow(0 0 2.5px rgba(0, 0, 0, 0.95)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
         }
     </style>
 </head>
@@ -399,7 +401,7 @@
         let traceGPXLayer = null, graphiqueAltitude = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
-        let marqueursDistance = [], marqueursExtremites = [], samplesChevrons = [];
+        let marqueursDistance = [], marqueursExtremites = [];
         let indexPositionCycliste = null;
         let distanceCyclisteActuelle = 0; 
         let marqueurPositionPointer = null;
@@ -512,6 +514,7 @@
                 trackEvent('changer_theme', { theme: 'dark' });
             }
             
+            rafraichirChevronsEcran();
             if (donneesGPX.length > 0 && graphiqueAltitude) {
                 const labelsDistance = donneesGPX.map(p => p.distance.toFixed(1));
                 const altTemp = graphiqueAltitude.data.datasets[0].data;
@@ -520,7 +523,7 @@
             }
         });
 
-        // ------------- DÉPART, ARRIVÉE (DAMIER + FINISH) ET CHEVRONS -------------
+        // ------------- DÉPART, ARRIVÉE (DAMIER + FINISH) ET FLÈCHES ADAPTATIVES -------------
         function creerSvgDamier(uidSuffix) {
             return `
                 <svg viewBox="0 0 28 24" aria-hidden="true">
@@ -538,41 +541,90 @@
             `;
         }
 
+        function creerSvgFlecheSens(taillePx, couleurRemplissage, couleurContour) {
+            const largeur = Math.round(taillePx * 1.15);
+            const hauteur = taillePx;
+            return `
+                <svg width="${largeur}" height="${hauteur}" viewBox="0 0 24 20" aria-hidden="true">
+                    <path d="M2 4.5 L12.5 10 L2 15.5 L5.2 10 Z M11 4.5 L22 10 L11 15.5 L14.2 10 Z"
+                          fill="${couleurRemplissage}"
+                          stroke="${couleurContour}"
+                          stroke-width="1.8"
+                          stroke-linejoin="round" />
+                </svg>
+            `;
+        }
+
+        function obtenirConfigFlechesParZoom(zoom) {
+            if (zoom <= 10) {
+                return { espacementMinPx: 145, taillePx: 20, maxFleches: 28 };
+            }
+            if (zoom <= 11) {
+                return { espacementMinPx: 120, taillePx: 19, maxFleches: 36 };
+            }
+            if (zoom <= 12) {
+                return { espacementMinPx: 95, taillePx: 17, maxFleches: 48 };
+            }
+            if (zoom <= 14) {
+                return { espacementMinPx: 75, taillePx: 16, maxFleches: 65 };
+            }
+            return { espacementMinPx: 60, taillePx: 15, maxFleches: 85 };
+        }
+
         function nettoyerRepereTrace() {
             marqueursExtremites.forEach(m => map.removeLayer(m));
             marqueursExtremites = [];
-            samplesChevrons = [];
             chevronLayerEl.innerHTML = '';
         }
 
         function rafraichirChevronsEcran() {
             chevronLayerEl.innerHTML = '';
-            if (!samplesChevrons.length || !map) return;
+            if (!Array.isArray(latlngsGlobaux) || latlngsGlobaux.length < 2 || !map) return;
 
             const zoom = map.getZoom();
-            const pasAffichage = zoom < 11 ? 3 : zoom < 13 ? 2 : 1;
+            const { espacementMinPx, taillePx, maxFleches } = obtenirConfigFlechesParZoom(zoom);
+            const isDark = document.body.getAttribute('data-theme') === 'dark';
 
-            samplesChevrons.forEach((sample, idx) => {
-                if (idx % pasAffichage !== 0) return;
+            const ptsEcran = latlngsGlobaux.map(ll => map.latLngToLayerPoint(ll));
+            let cumulPx = 0;
+            let prochainSeuilPx = espacementMinPx * 0.55;
+            let nbFlechesAjoutees = 0;
 
-                const ptA = map.latLngToLayerPoint([sample.latA, sample.lonA]);
-                const ptB = map.latLngToLayerPoint([sample.latB, sample.lonB]);
-                const dx = ptB.x - ptA.x;
-                const dy = ptB.y - ptA.y;
-                if (Math.hypot(dx, dy) < 4) return;
+            const couleurRemplissage = isDark ? '#fff176' : '#ffffff';
+            const couleurContour = isDark ? '#7f1d1d' : '#991b1b';
 
-                const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-                const midX = (ptA.x + ptB.x) / 2;
-                const midY = (ptA.y + ptB.y) / 2;
+            for (let i = 1; i < ptsEcran.length; i++) {
+                if (nbFlechesAjoutees >= maxFleches) break;
 
-                const el = document.createElement('div');
-                el.className = 'trace-double-chevron';
-                el.textContent = '»';
-                el.style.left = `${midX - 7}px`;
-                el.style.top = `${midY - 6}px`;
-                el.style.transform = `rotate(${angleDeg}deg)`;
-                chevronLayerEl.appendChild(el);
-            });
+                const prev = ptsEcran[i - 1];
+                const curr = ptsEcran[i];
+                const dx = curr.x - prev.x;
+                const dy = curr.y - prev.y;
+                const segLen = Math.hypot(dx, dy);
+                if (segLen < 0.5) continue;
+
+                cumulPx += segLen;
+
+                if (cumulPx >= prochainSeuilPx) {
+                    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    const midX = (prev.x + curr.x) / 2;
+                    const midY = (prev.y + curr.y) / 2;
+                    const svgW = Math.round(taillePx * 1.15);
+
+                    const el = document.createElement('div');
+                    el.className = 'trace-direction-arrow';
+                    el.style.width = `${svgW}px`;
+                    el.style.height = `${taillePx}px`;
+                    el.style.left = `${midX - svgW / 2}px`;
+                    el.style.top = `${midY - taillePx / 2}px`;
+                    el.style.transform = `rotate(${angleDeg}deg)`;
+                    el.innerHTML = creerSvgFlecheSens(taillePx, couleurRemplissage, couleurContour);
+                    chevronLayerEl.appendChild(el);
+
+                    nbFlechesAjoutees++;
+                    prochainSeuilPx = cumulPx + espacementMinPx;
+                }
+            }
         }
 
         map.on('moveend zoomend', rafraichirChevronsEcran);
@@ -619,20 +671,6 @@
             }).addTo(map);
             mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>Finish</b><br>Km ${distTotale.toFixed(1)}</div>`);
             marqueursExtremites.push(mArrivee);
-
-            const cibleSegments = distTotale < 12 ? 12 : distTotale < 40 ? 20 : distTotale < 100 ? 26 : 34;
-            const pasIndex = Math.max(1, Math.floor((points.length - 1) / cibleSegments));
-
-            for (let i = 0; i < points.length - 1; i += pasIndex) {
-                const j = Math.min(points.length - 1, i + 1);
-                if (calculerDistance(points[i][0], points[i][1], points[j][0], points[j][1]) < 0.008) continue;
-                samplesChevrons.push({
-                    latA: points[i][0],
-                    lonA: points[i][1],
-                    latB: points[j][0],
-                    lonB: points[j][1]
-                });
-            }
 
             rafraichirChevronsEcran();
         }
