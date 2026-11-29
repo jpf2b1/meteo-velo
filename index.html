@@ -457,20 +457,20 @@
         }
 
         // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // Recalé sur "Trail nocturne BBA" (16,42 km, 1h47:18, 6:32/km) avec allure GAP 6.0 min/km
+        // Recalé pour ~17.85 km GAP sur 16.42 km -> TA ~1h47 avec 6.0 min/km GAP
         function calculerFacteurGAP(pentePct) {
             const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
             if (g >= 0) {
-                const facteur = 1 + 3.6 * g + 9.5 * g * g;
-                return Math.max(0.75, Math.min(4.2, facteur));
+                const facteur = 1 + 3.1 * g + 8.2 * g * g;
+                return Math.max(0.75, Math.min(4.0, facteur));
             } else {
-                const gainMax = 0.20;
+                const gainMax = 0.22;
                 const penteOptimale = 0.10;
                 const absG = Math.abs(g);
                 const ratio = absG / penteOptimale;
                 const gain = gainMax * (ratio * Math.exp(1 - ratio));
-                return Math.max(0.75, Math.min(1.30, 1 - gain));
+                return Math.max(0.74, Math.min(1.25, 1 - gain));
             }
         }
 
