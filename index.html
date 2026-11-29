@@ -50,6 +50,7 @@
             --map-filter: none;
             --text-pente-legende: #7f8c8d;
             --card-bg: #f8f9fa;
+            --velo-bg: rgba(41, 128, 185, 0.1);
             --trail-accent: #0f766e;
             --trail-bg: rgba(15, 118, 110, 0.1);
             --night-badge-bg: rgba(217, 119, 6, 0.16);
@@ -73,6 +74,7 @@
             --map-filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(90%);
             --text-pente-legende: #a4b0be;
             --card-bg: #2d2d2d;
+            --velo-bg: rgba(16, 172, 132, 0.12);
             --trail-accent: #2dd4bf;
             --trail-bg: rgba(45, 212, 191, 0.12);
             --night-badge-bg: rgba(251, 191, 36, 0.18);
@@ -152,6 +154,11 @@
         }
         body[data-mode="trail"] .mode-btn.active {
             background: var(--trail-accent); color: #ffffff;
+        }
+        #velo-duree-banner {
+            display: none; background: var(--velo-bg); border: 1px solid var(--border-panel);
+            color: var(--text-primary); border-radius: 6px; padding: 4px 7px; font-size: 11px;
+            font-weight: 600; margin-bottom: 5px; line-height: 1.25;
         }
         #trail-ta-banner {
             display: none; background: var(--trail-bg); border: 1px solid var(--trail-accent);
@@ -292,13 +299,17 @@
                 </div>
                 <div class="stat-chip">🗓️ <input type="datetime-local" id="date-depart" class="input-date"></div>
                 <div class="stat-chip">📏 <span id="stat-dist">0</span> km • ⛰️ <span id="stat-denivele">0</span> m</div>
-                <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25" min="10" max="50"> km/h</div>
+                <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25.4" min="10" max="60" step="0.1"> km/h</div>
                 <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="5.9" min="2.5" max="20" step="0.1"> min/km GAP</div>
                 <div style="display:flex; gap:5px; align-items:center;">
                     <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ Montées 🔽</button>
                     <button id="btn-toggle-legende" class="btn-toggle">Légende 🔼</button>
                     <button id="btn-reset-zoom" class="btn-reset">🔍 Rétablir</button>
                 </div>
+            </div>
+
+            <div id="velo-duree-banner">
+                <span id="velo-duree-texte"></span>
             </div>
 
             <div id="trail-ta-banner">
@@ -336,6 +347,7 @@
         let modeActuel = 'velo';
         let sunsetUnixTrail = null;
         let derniereTraceContexte = null;
+        let distanceTotaleGPX = 0;
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -456,8 +468,15 @@
             return `${h}h${String(m).padStart(2, '0')}`;
         }
 
+        function formaterDureeDeplacementVelo(heures) {
+            const totalMinutes = Math.max(0, Math.round((Number.isFinite(heures) ? heures : 0) * 60));
+            const h = Math.floor(totalMinutes / 60);
+            const m = totalMinutes % 60;
+            return `${h}h${String(m).padStart(2, '0')}`;
+        }
+
         // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // Réglage fin pour se rapprocher de 1h47 avec 5.9 min/km GAP sur la trace de référence
+        // Recalé avec allure GAP par défaut à 5.9 min/km sur la trace de référence
         function calculerFacteurGAP(pentePct) {
             const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
@@ -745,6 +764,8 @@
             document.getElementById('chip-allure-velo').style.display = estTrail ? 'none' : 'inline-flex';
             document.getElementById('chip-allure-trail').style.display = estTrail ? 'inline-flex' : 'none';
 
+            const veloBanner = document.getElementById('velo-duree-banner');
+            const veloTexteEl = document.getElementById('velo-duree-texte');
             const banner = document.getElementById('trail-ta-banner');
             const texteEl = document.getElementById('trail-ta-texte');
             const badgeEl = document.getElementById('trail-lampe-badge');
@@ -755,9 +776,34 @@
             if (!estTrail) {
                 banner.style.display = 'none';
                 texteEl.textContent = '';
+                veloBanner.style.display = 'block';
+
+                if (!donneesGPX.length) {
+                    veloTexteEl.textContent = '🚴 Déplacement : chargez un GPX.';
+                    return;
+                }
+
+                const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25.4;
+                const distKm = distanceTotaleGPX || (donneesGPX[donneesGPX.length - 1]?.distance ?? 0);
+                const dureeHeures = vitMoy > 0 ? distKm / vitMoy : 0;
+                const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
+                const heureArriveeSec = Number.isFinite(tempsDepartSec)
+                    ? tempsDepartSec + dureeHeures * 3600
+                    : null;
+                const heureArriveeTxt = heureArriveeSec != null
+                    ? new Date(heureArriveeSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                    : '--:--';
+
+                veloTexteEl.innerHTML =
+                    `🚴 <b>Déplacement ${formaterDureeDeplacementVelo(dureeHeures)}</b> • ` +
+                    `${distKm.toFixed(2)} km • ` +
+                    `Moy. ${vitMoy.toFixed(1)} km/h • ` +
+                    `Arr. <b>${heureArriveeTxt}</b>`;
                 return;
             }
 
+            veloBanner.style.display = 'none';
+            veloTexteEl.textContent = '';
             banner.style.display = 'block';
             if (!donneesGPX.length) {
                 texteEl.textContent = '🏃 GAP : chargez un GPX.';
@@ -1181,6 +1227,7 @@
             }
 
             if (latlngs.length > 0) {
+                distanceTotaleGPX = distanceTotale;
                 trackEvent('charger_gpx', {
                     mode: modeActuel,
                     distance_km: Math.round(distanceTotale),
@@ -1312,7 +1359,10 @@
         });
 
         document.getElementById('fermer-meteo').addEventListener('click', function() { document.getElementById('meteo-widget').style.display = 'none'; });
-        document.getElementById('vitesse-moyenne').addEventListener('change', () => { if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours); });
+        document.getElementById('vitesse-moyenne').addEventListener('change', () => {
+            mettreAJourAffichageMode();
+            if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
+        });
         document.getElementById('date-depart').addEventListener('change', () => {
             mettreAJourAffichageMode();
             if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
@@ -1330,7 +1380,7 @@
         function ajouterVentSurParcours(points) {
             marqueursVentParcours.forEach(m => map.removeLayer(m)); marqueursVentParcours = [];
             const estTrail = modeActuel === 'trail';
-            const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25;
+            const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25.4;
             const tempsDepart = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
 
             points.forEach(pt => {
