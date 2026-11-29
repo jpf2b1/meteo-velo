@@ -174,7 +174,7 @@
             font-weight: bold; color: var(--border-panel); font-family: inherit; background-color: var(--bg-panel);
             transition: color 0.3s, background-color 0.3s;
         }
-        .input-vitesse { width: 46px; font-size: 12px; }
+        .input-vitesse { width: 48px; font-size: 12px; }
         .input-date { font-size: 12px; max-width: 148px; }
         
         .chart-container { position: relative; height: 165px; width: 100%; margin-top: 4px; cursor: crosshair; }
@@ -293,7 +293,7 @@
                 <div class="stat-chip">🗓️ <input type="datetime-local" id="date-depart" class="input-date"></div>
                 <div class="stat-chip">📏 <span id="stat-dist">0</span> km • ⛰️ <span id="stat-denivele">0</span> m</div>
                 <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25" min="10" max="50"> km/h</div>
-                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="7.5" min="3" max="20" step="0.5"> min/km-eff.</div>
+                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="5.8" min="2.5" max="20" step="0.1"> min/km GAP</div>
                 <div style="display:flex; gap:5px; align-items:center;">
                     <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ Montées 🔽</button>
                     <button id="btn-toggle-legende" class="btn-toggle">Légende 🔼</button>
@@ -339,9 +339,11 @@
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
-            distanceEffortKm: 0,
+            distanceGapKm: 0,
             taTotalMinutes: 0,
-            cumulKmEffortParPoint: []
+            allureGapMoyenne: 0,
+            cumulMinutesParPoint: [],
+            cumulGapKmParPoint: []
         };
 
         // ------------- GESTION DE LA BASE DE DONNÉES LOCALE (IndexedDB) -------------
@@ -446,7 +448,7 @@
             }
         });
 
-        // ------------- MODE VÉLO / TRAIL, TA & POINTS MÉTÉO EN KM-EFFORT -------------
+        // ------------- MODE TRAIL : CALCUL GAP SEGMENT PAR SEGMENT (TYPE STRAVA) -------------
         function formaterTA(minutes) {
             const totalMins = Math.max(0, Math.round(minutes));
             const h = Math.floor(totalMins / 60);
@@ -454,43 +456,117 @@
             return `${h}h${String(m).padStart(2, '0')}`;
         }
 
-        function calculerStatsTrail(points, altitudes, allureMinParKm) {
+        // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
+        // - Sur le plat (0%) : ~1.0
+        // - En montée : hausse progressive de l'effort / ralentissement
+        // - En descente : gain d'allure jusqu'à ~ -10% à -12%, puis plafonné / modéré
+        function calculerFacteurGAP(pentePct) {
+            const g = Math.max(-45, Math.min(45, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
+
+            if (g >= 0) {
+                // Courbe inspirée des modèles GAP / coût énergétique en montée
+                const facteur = 1 + 4.8 * g + 14.5 * g * g;
+                return Math.max(0.65, Math.min(5.5, facteur));
+            } else {
+                // Descente : gain jusqu'à ~ -11% (g = -0.11), puis atténuation sur très fortes pentes
+                const gainMax = 0.24;
+                const penteOptimale = 0.11;
+                const absG = Math.abs(g);
+                const ratio = absG / penteOptimale;
+                // Courbe en cloche douce : atteint son maximum vers ratio = 1 puis redescend légèrement
+                const gain = gainMax * (ratio * Math.exp(1 - ratio));
+                return Math.max(0.68, Math.min(1.6, 1 - gain));
+            }
+        }
+
+        function lisserPentesSegments(pentesBrutes, demiFenetre = 2) {
+            if (!pentesBrutes.length) return [];
+            return pentesBrutes.map((_, idx) => {
+                let somme = 0;
+                let poidsTotal = 0;
+                const debut = Math.max(0, idx - demiFenetre);
+                const fin = Math.min(pentesBrutes.length - 1, idx + demiFenetre);
+                for (let j = debut; j <= fin; j++) {
+                    const dist = Math.abs(j - idx);
+                    const poids = demiFenetre + 1 - dist;
+                    somme += pentesBrutes[j] * poids;
+                    poidsTotal += poids;
+                }
+                return poidsTotal > 0 ? somme / poidsTotal : 0;
+            });
+        }
+
+        function calculerStatsTrailGAP(points, altitudes, allureGapPlatMinParKm) {
             let distanceKm = 0;
             let denivelePositifM = 0;
-            let distanceEffortKm = 0;
-            const cumulKmEffortParPoint = [];
+            let cumulMinutes = 0;
+            let cumulGapKm = 0;
+            const cumulMinutesParPoint = [0];
+            const cumulGapKmParPoint = [0];
 
-            for (let i = 0; i < points.length; i++) {
-                if (i > 0) {
-                    const prev = points[i - 1];
-                    const curr = points[i];
-                    const dKm = calculerDistance(prev.lat, prev.lon, curr.lat, curr.lon);
-                    const altPrev = Number.isFinite(altitudes[i - 1]) ? altitudes[i - 1] : 0;
-                    const altCurr = Number.isFinite(altitudes[i]) ? altitudes[i] : 0;
-                    const diffEle = altCurr - altPrev;
-                    const dPlus = diffEle >= 2 ? diffEle : 0;
-
-                    distanceKm += dKm;
-                    denivelePositifM += dPlus;
-                    distanceEffortKm += dKm + dPlus / 100;
-                }
-                cumulKmEffortParPoint.push(distanceEffortKm);
+            if (!points.length) {
+                return {
+                    distanceKm: 0,
+                    denivelePositifM: 0,
+                    distanceGapKm: 0,
+                    taTotalMinutes: 0,
+                    allureGapMoyenne: allureGapPlatMinParKm,
+                    cumulMinutesParPoint: [0],
+                    cumulGapKmParPoint: [0]
+                };
             }
 
-            const taTotalMinutes = Math.round(distanceEffortKm * allureMinParKm);
+            const distancesSegmentsKm = [];
+            const pentesBrutes = [];
+
+            for (let i = 1; i < points.length; i++) {
+                const prev = points[i - 1];
+                const curr = points[i];
+                const dKm = calculerDistance(prev.lat, prev.lon, curr.lat, curr.lon);
+                const altPrev = Number.isFinite(altitudes[i - 1]) ? altitudes[i - 1] : 0;
+                const altCurr = Number.isFinite(altitudes[i]) ? altitudes[i] : 0;
+                const diffEle = altCurr - altPrev;
+                const dPlus = diffEle >= 2 ? diffEle : 0;
+
+                distanceKm += dKm;
+                denivelePositifM += dPlus;
+                distancesSegmentsKm.push(dKm);
+
+                const distMetres = dKm * 1000;
+                const pentePct = distMetres > 1 ? (diffEle / distMetres) * 100 : 0;
+                pentesBrutes.push(pentePct);
+            }
+
+            const pentesLissees = lisserPentesSegments(pentesBrutes, 2);
+
+            for (let i = 0; i < distancesSegmentsKm.length; i++) {
+                const dKm = distancesSegmentsKm[i];
+                const facteur = calculerFacteurGAP(pentesLissees[i] ?? 0);
+                const minutesSegment = dKm * allureGapPlatMinParKm * facteur;
+                const gapKmSegment = dKm * facteur;
+
+                cumulMinutes += minutesSegment;
+                cumulGapKm += gapKmSegment;
+                cumulMinutesParPoint.push(cumulMinutes);
+                cumulGapKmParPoint.push(cumulGapKm);
+            }
+
+            const taTotalMinutes = Math.round(cumulMinutes);
+            const allureGapMoyenne = distanceKm > 0 ? cumulMinutes / distanceKm : allureGapPlatMinParKm;
+
             return {
                 distanceKm,
                 denivelePositifM: Math.round(denivelePositifM),
-                distanceEffortKm,
+                distanceGapKm: cumulGapKm,
                 taTotalMinutes,
-                cumulKmEffortParPoint
+                allureGapMoyenne,
+                cumulMinutesParPoint,
+                cumulGapKmParPoint
             };
         }
 
-        function estimerKmEffortPourDistance(kmCible) {
-            if (!donneesGPX.length || !statsTrailCourantes.cumulKmEffortParPoint.length) {
-                return kmCible;
-            }
+        function trouverIndexPointPlusProcheDistance(kmCible) {
+            if (!donneesGPX.length) return 0;
             let meilleurIdx = 0;
             let ecartMin = Infinity;
             for (let i = 0; i < donneesGPX.length; i++) {
@@ -500,7 +576,24 @@
                     meilleurIdx = i;
                 }
             }
-            return statsTrailCourantes.cumulKmEffortParPoint[meilleurIdx] ?? kmCible;
+            return meilleurIdx;
+        }
+
+        function estimerMinutesEffortPourDistance(kmCible) {
+            if (!donneesGPX.length || !statsTrailCourantes.cumulMinutesParPoint.length) {
+                const allure = parseFloat(document.getElementById('allure-trail').value) || 5.8;
+                return kmCible * allure;
+            }
+            const idx = trouverIndexPointPlusProcheDistance(kmCible);
+            return statsTrailCourantes.cumulMinutesParPoint[idx] ?? 0;
+        }
+
+        function estimerGapKmPourDistance(kmCible) {
+            if (!donneesGPX.length || !statsTrailCourantes.cumulGapKmParPoint.length) {
+                return kmCible;
+            }
+            const idx = trouverIndexPointPlusProcheDistance(kmCible);
+            return statsTrailCourantes.cumulGapKmParPoint[idx] ?? kmCible;
         }
 
         function construirePointsMeteoSelonMode(ctx) {
@@ -512,7 +605,7 @@
                 grandsSommets,
                 derniereLat,
                 derniereLon,
-                cumulEffortOptimise
+                cumulGapOptimise
             } = ctx;
 
             if (modeActuel !== 'trail') {
@@ -554,11 +647,11 @@
                 return liste;
             }
 
-            // Mode Trail : espacement selon la distance-effort (km-effort)
-            const totalEffortKm = cumulEffortOptimise[cumulEffortOptimise.length - 1] || distanceTotale;
-            const intervalleEffort = totalEffortKm < 25 ? 4 : totalEffortKm < 60 ? 7 : totalEffortKm < 120 ? 12 : 20;
+            // Mode Trail : espacement selon la distance GAP cumulée
+            const totalGapKm = cumulGapOptimise[cumulGapOptimise.length - 1] || distanceTotale;
+            const intervalleGap = totalGapKm < 25 ? 4 : totalGapKm < 60 ? 7 : totalGapKm < 120 ? 12 : 20;
 
-            const sommetsAvecEffort = grandsSommets.map(s => {
+            const sommetsAvecGap = grandsSommets.map(s => {
                 let idxSommet = 0;
                 let minEcart = Infinity;
                 for (let i = 0; i < pts.length; i++) {
@@ -570,47 +663,47 @@
                 }
                 return {
                     ...s,
-                    effortSommet: cumulEffortOptimise[idxSommet] ?? s.kmSommet
+                    gapSommet: cumulGapOptimise[idxSommet] ?? s.kmSommet
                 };
             });
 
-            let pointsEffortStandards = [];
-            let prochainPalierEffort = intervalleEffort;
+            let pointsGapStandards = [];
+            let prochainPalierGap = intervalleGap;
             for (let i = 0; i < pts.length; i++) {
-                const effCourant = cumulEffortOptimise[i] ?? pts[i].distance;
-                if (effCourant >= prochainPalierEffort) {
-                    pointsEffortStandards.push({
+                const gapCourant = cumulGapOptimise[i] ?? pts[i].distance;
+                if (gapCourant >= prochainPalierGap) {
+                    pointsGapStandards.push({
                         lat: pts[i].lat,
                         lon: pts[i].lon,
                         km: parseFloat(pts[i].distance.toFixed(1)),
-                        effortKm: prochainPalierEffort,
+                        gapKm: prochainPalierGap,
                         estArrivee: false,
                         estSommet: false
                     });
-                    prochainPalierEffort += intervalleEffort;
+                    prochainPalierGap += intervalleGap;
                 }
             }
 
             if (
-                pointsEffortStandards.length > 0 &&
-                (totalEffortKm - pointsEffortStandards[pointsEffortStandards.length - 1].effortKm < intervalleEffort * 0.2)
+                pointsGapStandards.length > 0 &&
+                (totalGapKm - pointsGapStandards[pointsGapStandards.length - 1].gapKm < intervalleGap * 0.2)
             ) {
-                pointsEffortStandards.pop();
+                pointsGapStandards.pop();
             }
 
-            let listeTrail = pointsEffortStandards.filter(pt => {
-                const tropProcheSommet = sommetsAvecEffort.some(s => Math.abs(s.effortSommet - pt.effortKm) < 2.5);
-                const tropProcheArrivee = (totalEffortKm - pt.effortKm) < 2.0;
+            let listeTrail = pointsGapStandards.filter(pt => {
+                const tropProcheSommet = sommetsAvecGap.some(s => Math.abs(s.gapSommet - pt.gapKm) < 2.5);
+                const tropProcheArrivee = (totalGapKm - pt.gapKm) < 2.0;
                 return !tropProcheSommet && !tropProcheArrivee;
             });
 
-            sommetsAvecEffort.forEach((s) => {
-                if (totalEffortKm - s.effortSommet >= 1.5) {
+            sommetsAvecGap.forEach((s) => {
+                if (totalGapKm - s.gapSommet >= 1.5) {
                     listeTrail.push({
                         lat: s.latSommet,
                         lon: s.lonSommet,
                         km: parseFloat(s.kmSommet.toFixed(1)),
-                        effortKm: s.effortSommet,
+                        gapKm: s.gapSommet,
                         estArrivee: false,
                         estSommet: true,
                         nomSommet: s.nom || `Sommet (${s.altitudeSommet} m)`
@@ -622,7 +715,7 @@
                 lat: derniereLat,
                 lon: derniereLon,
                 km: parseFloat(distanceTotale.toFixed(1)),
-                effortKm: totalEffortKm,
+                gapKm: totalGapKm,
                 estArrivee: true,
                 estSommet: false
             });
@@ -673,13 +766,13 @@
 
             banner.style.display = 'block';
             if (!donneesGPX.length) {
-                texteEl.textContent = '🏃 TA : chargez un GPX.';
+                texteEl.textContent = '🏃 GAP : chargez un GPX.';
                 return;
             }
 
-            const allure = parseFloat(document.getElementById('allure-trail').value) || 7.5;
+            const allureGapPlat = parseFloat(document.getElementById('allure-trail').value) || 5.8;
             const altitudes = graphiqueAltitude ? graphiqueAltitude.data.datasets[0].data : donneesGPX.map(() => 0);
-            statsTrailCourantes = calculerStatsTrail(donneesGPX, altitudes, allure);
+            statsTrailCourantes = calculerStatsTrailGAP(donneesGPX, altitudes, allureGapPlat);
 
             const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
             const heureArriveeSec = Number.isFinite(tempsDepartSec)
@@ -691,7 +784,8 @@
 
             texteEl.innerHTML =
                 `🏃 <b>TA ${formaterTA(statsTrailCourantes.taTotalMinutes)}</b> • ` +
-                `${statsTrailCourantes.distanceEffortKm.toFixed(1)} km-eff. • ` +
+                `${statsTrailCourantes.distanceGapKm.toFixed(1)} km GAP • ` +
+                `Moy. ${statsTrailCourantes.allureGapMoyenne.toFixed(1)} min/km • ` +
                 `Arr. <b>${heureArriveeTxt}</b>`;
 
             if (sunsetUnixTrail && heureArriveeSec != null && heureArriveeSec >= sunsetUnixTrail - 30 * 60) {
@@ -1049,8 +1143,8 @@
                 }
             }
             
-            let latlngs = [], labelsDistance = [], dataAltitude = [], rawDistances = [], cumulEffortBrut = [];
-            let distanceTotale = 0, denivelePositif = 0, cumulEffort = 0, derniereLat = null, derniereLon = null, derniereEle = null;
+            let latlngs = [], labelsDistance = [], dataAltitude = [], rawDistances = [], distancesSegBrutes = [], pentesBrutes = [];
+            let distanceTotale = 0, denivelePositif = 0, derniereLat = null, derniereLon = null, derniereEle = null;
             pointsMeteoParcours = []; donneesGPX = [];
             
             indexPositionCycliste = null;
@@ -1072,15 +1166,24 @@
                     const diffEle = ele - derniereEle;
                     const dPlusFiltre = diffEle >= 2 ? diffEle : 0;
                     denivelePositif += dPlusFiltre;
-                    cumulEffort += dist + dPlusFiltre / 100;
+                    distancesSegBrutes.push(dist);
+                    const distMetres = dist * 1000;
+                    pentesBrutes.push(distMetres > 1 ? (diffEle / distMetres) * 100 : 0);
                 }
                 
                 donneesGPX.push({ lat: lat, lon: lon, distance: distanceTotale });
                 labelsDistance.push(distanceTotale.toFixed(1));
                 dataAltitude.push(ele);
                 rawDistances.push(distanceTotale); 
-                cumulEffortBrut.push(cumulEffort);
                 derniereLat = lat; derniereLon = lon; derniereEle = ele;
+            }
+
+            const pentesLisseesBrutes = lisserPentesSegments(pentesBrutes, 2);
+            let cumulGapBrut = 0;
+            const cumulGapBrutParPoint = [0];
+            for (let i = 0; i < distancesSegBrutes.length; i++) {
+                cumulGapBrut += distancesSegBrutes[i] * calculerFacteurGAP(pentesLisseesBrutes[i] ?? 0);
+                cumulGapBrutParPoint.push(cumulGapBrut);
             }
 
             if (latlngs.length > 0) {
@@ -1098,7 +1201,7 @@
                 const altitudeOptimisee = [];
                 const distancesOptimisees = [];
                 const donneesGPXOptimisees = [];
-                const cumulEffortOptimise = [];
+                const cumulGapOptimise = [];
 
                 for (let i = 0; i < latlngs.length; i += pas) {
                     latlngsOptimises.push(latlngs[i]);
@@ -1106,7 +1209,7 @@
                     altitudeOptimisee.push(dataAltitude[i]);
                     distancesOptimisees.push(rawDistances[i]);
                     donneesGPXOptimisees.push(donneesGPX[i]);
-                    cumulEffortOptimise.push(cumulEffortBrut[i]);
+                    cumulGapOptimise.push(cumulGapBrutParPoint[i] ?? 0);
                 }
                 if ((latlngs.length - 1) % pas !== 0) {
                     const last = latlngs.length - 1;
@@ -1115,7 +1218,7 @@
                     altitudeOptimisee.push(dataAltitude[last]);
                     distancesOptimisees.push(rawDistances[last]);
                     donneesGPXOptimisees.push(donneesGPX[last]);
-                    cumulEffortOptimise.push(cumulEffortBrut[last]);
+                    cumulGapOptimise.push(cumulGapBrutParPoint[last] ?? 0);
                 }
 
                 donneesGPX = donneesGPXOptimisees;
@@ -1131,7 +1234,7 @@
                     grandsSommets,
                     derniereLat,
                     derniereLon,
-                    cumulEffortOptimise
+                    cumulGapOptimise
                 };
 
                 pointsMeteoParcours = construirePointsMeteoSelonMode(derniereTraceContexte);
@@ -1234,7 +1337,6 @@
             marqueursVentParcours.forEach(m => map.removeLayer(m)); marqueursVentParcours = [];
             const estTrail = modeActuel === 'trail';
             const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25;
-            const allureTrail = parseFloat(document.getElementById('allure-trail').value) || 7.5;
             const tempsDepart = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
 
             points.forEach(pt => {
@@ -1246,11 +1348,9 @@
                     return; 
                 }
 
-                const effortCible = typeof pt.effortKm === 'number'
-                    ? pt.effortKm
-                    : estimerKmEffortPourDistance(pt.km);
+                const minutesEffortPoint = estTrail ? estimerMinutesEffortPourDistance(pt.km) : 0;
                 const hArrivee = estTrail
-                    ? tempsDepart + effortCible * allureTrail * 60
+                    ? tempsDepart + minutesEffortPoint * 60
                     : tempsDepart + (pt.km / vitMoy) * 3600;
 
                 fetch(`${urlRelaisMeteo}/?lat=${pt.lat}&lon=${pt.lon}&type=forecast`)
