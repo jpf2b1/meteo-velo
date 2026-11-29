@@ -457,20 +457,20 @@
         }
 
         // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // Recalé avec allure GAP par défaut à 5.9 min/km sur la trace de référence
+        // Réglage fin pour se rapprocher de 1h47 avec 5.9 min/km GAP sur la trace de référence
         function calculerFacteurGAP(pentePct) {
             const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
             if (g >= 0) {
-                const facteur = 1 + 2.8 * g + 7.2 * g * g;
-                return Math.max(0.75, Math.min(3.8, facteur));
+                const facteur = 1 + 3.1 * g + 8.0 * g * g;
+                return Math.max(0.75, Math.min(3.9, facteur));
             } else {
-                const gainMax = 0.25;
+                const gainMax = 0.22;
                 const penteOptimale = 0.10;
                 const absG = Math.abs(g);
                 const ratio = absG / penteOptimale;
                 const gain = gainMax * (ratio * Math.exp(1 - ratio));
-                return Math.max(0.72, Math.min(1.22, 1 - gain));
+                return Math.max(0.74, Math.min(1.24, 1 - gain));
             }
         }
 
