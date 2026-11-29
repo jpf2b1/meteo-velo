@@ -257,6 +257,36 @@
             box-shadow: 0 2px 4px var(--shadow); pointer-events: none; 
             transition: background-color 0.3s, color 0.3s;
         }
+
+        .endpoint-badge {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 28px; height: 28px; border-radius: 50%;
+            font-size: 14px; font-weight: 800; color: #ffffff;
+            border: 2.5px solid #ffffff; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+            pointer-events: none;
+        }
+        .endpoint-start {
+            background-color: #16a34a;
+        }
+        .endpoint-end {
+            background-color: #dc2626;
+        }
+
+        .direction-arrow-pill {
+            display: flex; align-items: center; justify-content: center;
+            width: 20px; height: 20px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1.5px solid #c0392b;
+            color: #c0392b;
+            font-size: 11px; font-weight: 900; line-height: 1;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+            pointer-events: none;
+        }
+        [data-theme="dark"] .direction-arrow-pill {
+            background: rgba(30, 30, 30, 0.92);
+            border-color: #ff6b81;
+            color: #ff6b81;
+        }
     </style>
 </head>
 <body data-theme="light" data-mode="velo"> 
@@ -339,7 +369,7 @@
         let traceGPXLayer = null, graphiqueAltitude = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
-        let marqueursDistance = []; 
+        let marqueursDistance = [], marqueursExtremites = [], marqueursSensCirculation = [];
         let indexPositionCycliste = null;
         let distanceCyclisteActuelle = 0; 
         let marqueurPositionPointer = null;
@@ -459,6 +489,89 @@
                 genererGraphique(labelsDistance, altTemp, rawDistances);
             }
         });
+
+        // ------------- DÉPART, ARRIVÉE ET SENS DE CIRCULATION -------------
+        function calculerCapDegres(lat1, lon1, lat2, lon2) {
+            const phi1 = lat1 * Math.PI / 180;
+            const phi2 = lat2 * Math.PI / 180;
+            const dLambda = (lon2 - lon1) * Math.PI / 180;
+            const y = Math.sin(dLambda) * Math.cos(phi2);
+            const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+            const deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+            return deg;
+        }
+
+        function nettoyerRepereTrace() {
+            marqueursExtremites.forEach(m => map.removeLayer(m));
+            marqueursExtremites = [];
+            marqueursSensCirculation.forEach(m => map.removeLayer(m));
+            marqueursSensCirculation = [];
+        }
+
+        function afficherDepartArriveeEtSens(points, distTotale) {
+            nettoyerRepereTrace();
+            if (!Array.isArray(points) || points.length < 2) return;
+
+            const premier = points[0];
+            const dernier = points[points.length - 1];
+            const memePoint = calculerDistance(premier[0], premier[1], dernier[0], dernier[1]) < 0.03;
+
+            const iconeDepart = L.divIcon({
+                html: `<div class="endpoint-badge endpoint-start" title="Départ">▶</div>`,
+                className: '',
+                iconSize: [28, 28],
+                iconAnchor: [14, 14]
+            });
+
+            const mDepart = L.marker([premier[0], premier[1]], {
+                icon: iconeDepart,
+                interactive: true,
+                zIndexOffset: 900
+            }).addTo(map);
+            mDepart.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>▶ Départ</b><br>Km 0,0</div>`);
+            marqueursExtremites.push(mDepart);
+
+            const iconeArrivee = L.divIcon({
+                html: `<div class="endpoint-badge endpoint-end" title="Arrivée">🏁</div>`,
+                className: '',
+                iconSize: [28, 28],
+                iconAnchor: memePoint ? [24, 6] : [14, 14]
+            });
+
+            const mArrivee = L.marker([dernier[0], dernier[1]], {
+                icon: iconeArrivee,
+                interactive: true,
+                zIndexOffset: 905
+            }).addTo(map);
+            mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>🏁 Arrivée</b><br>Km ${distTotale.toFixed(1)}</div>`);
+            marqueursExtremites.push(mArrivee);
+
+            // Placement régulier de flèches indiquant le sens de circulation le long de la trace
+            const cibleFleches = distTotale < 10 ? 6 : distTotale < 30 ? 10 : distTotale < 80 ? 14 : 18;
+            const pasIndex = Math.max(1, Math.floor((points.length - 2) / cibleFleches));
+
+            for (let i = pasIndex; i < points.length - 1; i += pasIndex) {
+                const [latA, lonA] = points[i];
+                const [latB, lonB] = points[Math.min(points.length - 1, i + 1)];
+                const distSegKm = calculerDistance(latA, lonA, latB, lonB);
+                if (distSegKm < 0.005) continue;
+
+                const cap = calculerCapDegres(latA, lonA, latB, lonB);
+                const iconeFleche = L.divIcon({
+                    html: `<div class="direction-arrow-pill" style="transform: rotate(${cap}deg);" title="Sens de circulation">➤</div>`,
+                    className: '',
+                    iconSize: [20, 20],
+                    iconAnchor: [10, 10]
+                });
+
+                const mFleche = L.marker([latA, lonA], {
+                    icon: iconeFleche,
+                    interactive: false,
+                    zIndexOffset: 400
+                }).addTo(map);
+                marqueursSensCirculation.push(mFleche);
+            }
+        }
 
         // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
         function formaterTA(minutes) {
@@ -1286,6 +1399,7 @@
                 const routeColor = isDark ? '#ff4757' : 'red'; 
                 
                 traceGPXLayer = L.polyline(latlngsOptimises, {color: routeColor, weight: 4}).addTo(map);
+                afficherDepartArriveeEtSens(latlngsOptimises, distanceTotale);
                 map.fitBounds(traceGPXLayer.getBounds());
 
                 marqueursDistance.forEach(m => map.removeLayer(m));
