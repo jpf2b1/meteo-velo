@@ -293,7 +293,7 @@
                 <div class="stat-chip">🗓️ <input type="datetime-local" id="date-depart" class="input-date"></div>
                 <div class="stat-chip">📏 <span id="stat-dist">0</span> km • ⛰️ <span id="stat-denivele">0</span> m</div>
                 <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25" min="10" max="50"> km/h</div>
-                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="6.0" min="2.5" max="20" step="0.1"> min/km GAP</div>
+                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="5.9" min="2.5" max="20" step="0.1"> min/km GAP</div>
                 <div style="display:flex; gap:5px; align-items:center;">
                     <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ Montées 🔽</button>
                     <button id="btn-toggle-legende" class="btn-toggle">Légende 🔼</button>
@@ -457,7 +457,7 @@
         }
 
         // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // Recalé pour ~17.85 km GAP sur 16.42 km -> TA ~1h47 avec 6.0 min/km GAP
+        // Recalé avec allure GAP par défaut à 5.9 min/km sur la trace de référence
         function calculerFacteurGAP(pentePct) {
             const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
@@ -576,7 +576,7 @@
 
         function estimerMinutesEffortPourDistance(kmCible) {
             if (!donneesGPX.length || !statsTrailCourantes.cumulMinutesParPoint.length) {
-                const allure = parseFloat(document.getElementById('allure-trail').value) || 6.0;
+                const allure = parseFloat(document.getElementById('allure-trail').value) || 5.9;
                 return kmCible * allure;
             }
             const idx = trouverIndexPointPlusProcheDistance(kmCible);
@@ -764,7 +764,7 @@
                 return;
             }
 
-            const allureGapPlat = parseFloat(document.getElementById('allure-trail').value) || 6.0;
+            const allureGapPlat = parseFloat(document.getElementById('allure-trail').value) || 5.9;
             const altitudes = graphiqueAltitude ? graphiqueAltitude.data.datasets[0].data : donneesGPX.map(() => 0);
             statsTrailCourantes = calculerStatsTrailGAP(donneesGPX, altitudes, allureGapPlat);
 
