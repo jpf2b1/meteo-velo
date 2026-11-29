@@ -258,34 +258,59 @@
             transition: background-color 0.3s, color 0.3s;
         }
 
-        .endpoint-badge {
-            display: inline-flex; align-items: center; justify-content: center;
-            width: 28px; height: 28px; border-radius: 50%;
-            font-size: 14px; font-weight: 800; color: #ffffff;
-            border: 2.5px solid #ffffff; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+        .flag-badge {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 3px solid #ffffff;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
             pointer-events: none;
+            user-select: none;
         }
-        .endpoint-start {
-            background-color: #16a34a;
+        .flag-badge.start {
+            background: radial-gradient(circle at 35% 30%, #dcfce7, #86efac);
+            border-color: #22c55e;
         }
-        .endpoint-end {
-            background-color: #dc2626;
+        .flag-badge.finish {
+            background: radial-gradient(circle at 35% 30%, #fee2e2, #fca5a5);
+            border-color: #ef4444;
+        }
+        .flag-badge svg {
+            width: 22px;
+            height: 22px;
+            display: block;
+        }
+        .flag-finish-label {
+            margin-top: 1px;
+            font-size: 8.5px;
+            font-weight: 800;
+            letter-spacing: 0.2px;
+            line-height: 1;
+            color: #7f1d1d;
+            text-transform: lowercase;
         }
 
-        .direction-arrow-pill {
-            display: flex; align-items: center; justify-content: center;
-            width: 20px; height: 20px; border-radius: 50%;
-            background: rgba(255, 255, 255, 0.92);
-            border: 1.5px solid #c0392b;
-            color: #c0392b;
-            font-size: 11px; font-weight: 900; line-height: 1;
-            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+        .trace-chevron-layer {
+            position: absolute;
+            inset: 0;
             pointer-events: none;
+            z-index: 420;
+            overflow: visible;
         }
-        [data-theme="dark"] .direction-arrow-pill {
-            background: rgba(30, 30, 30, 0.92);
-            border-color: #ff6b81;
-            color: #ff6b81;
+        .trace-double-chevron {
+            position: absolute;
+            transform-origin: 50% 50%;
+            font-size: 11px;
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: -3px;
+            color: #ffffff;
+            text-shadow: 0 0 2px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.65);
+            user-select: none;
         }
     </style>
 </head>
@@ -366,10 +391,15 @@
         const map = L.map('map', {zoomControl: false}).setView([46.603354, 1.888334], 6);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
 
+        const overlayPane = map.getPanes().overlayPane;
+        const chevronLayerEl = document.createElement('div');
+        chevronLayerEl.className = 'trace-chevron-layer';
+        overlayPane.appendChild(chevronLayerEl);
+
         let traceGPXLayer = null, graphiqueAltitude = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
-        let marqueursDistance = [], marqueursExtremites = [], marqueursSensCirculation = [];
+        let marqueursDistance = [], marqueursExtremites = [], samplesChevrons = [];
         let indexPositionCycliste = null;
         let distanceCyclisteActuelle = 0; 
         let marqueurPositionPointer = null;
@@ -490,23 +520,62 @@
             }
         });
 
-        // ------------- DÉPART, ARRIVÉE ET SENS DE CIRCULATION -------------
-        function calculerCapDegres(lat1, lon1, lat2, lon2) {
-            const phi1 = lat1 * Math.PI / 180;
-            const phi2 = lat2 * Math.PI / 180;
-            const dLambda = (lon2 - lon1) * Math.PI / 180;
-            const y = Math.sin(dLambda) * Math.cos(phi2);
-            const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
-            const deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-            return deg;
+        // ------------- DÉPART, ARRIVÉE (DAMIER + FINISH) ET CHEVRONS -------------
+        function creerSvgDamier(uidSuffix) {
+            return `
+                <svg viewBox="0 0 28 24" aria-hidden="true">
+                    <defs>
+                        <pattern id="damier-${uidSuffix}" width="8" height="8" patternUnits="userSpaceOnUse">
+                            <rect x="0" y="0" width="4" height="4" fill="#111827" />
+                            <rect x="4" y="0" width="4" height="4" fill="#ffffff" />
+                            <rect x="0" y="4" width="4" height="4" fill="#ffffff" />
+                            <rect x="4" y="4" width="4" height="4" fill="#111827" />
+                        </pattern>
+                    </defs>
+                    <line x1="6" y1="3" x2="6" y2="21" stroke="#111827" stroke-width="2.4" stroke-linecap="round" />
+                    <path d="M6 4 Q14 2 23 5 L23 14 Q14 11 6 13 Z" fill="url(#damier-${uidSuffix})" stroke="#111827" stroke-width="1.3" stroke-linejoin="round" />
+                </svg>
+            `;
         }
 
         function nettoyerRepereTrace() {
             marqueursExtremites.forEach(m => map.removeLayer(m));
             marqueursExtremites = [];
-            marqueursSensCirculation.forEach(m => map.removeLayer(m));
-            marqueursSensCirculation = [];
+            samplesChevrons = [];
+            chevronLayerEl.innerHTML = '';
         }
+
+        function rafraichirChevronsEcran() {
+            chevronLayerEl.innerHTML = '';
+            if (!samplesChevrons.length || !map) return;
+
+            const zoom = map.getZoom();
+            const pasAffichage = zoom < 11 ? 3 : zoom < 13 ? 2 : 1;
+
+            samplesChevrons.forEach((sample, idx) => {
+                if (idx % pasAffichage !== 0) return;
+
+                const ptA = map.latLngToLayerPoint([sample.latA, sample.lonA]);
+                const ptB = map.latLngToLayerPoint([sample.latB, sample.lonB]);
+                const dx = ptB.x - ptA.x;
+                const dy = ptB.y - ptA.y;
+                if (Math.hypot(dx, dy) < 4) return;
+
+                const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                const midX = (ptA.x + ptB.x) / 2;
+                const midY = (ptA.y + ptB.y) / 2;
+
+                const el = document.createElement('div');
+                el.className = 'trace-double-chevron';
+                el.textContent = '»';
+                el.style.left = `${midX - 7}px`;
+                el.style.top = `${midY - 6}px`;
+                el.style.transform = `rotate(${angleDeg}deg)`;
+                chevronLayerEl.appendChild(el);
+            });
+        }
+
+        map.on('moveend zoomend', rafraichirChevronsEcran);
 
         function afficherDepartArriveeEtSens(points, distTotale) {
             nettoyerRepereTrace();
@@ -514,13 +583,13 @@
 
             const premier = points[0];
             const dernier = points[points.length - 1];
-            const memePoint = calculerDistance(premier[0], premier[1], dernier[0], dernier[1]) < 0.03;
+            const memePoint = calculerDistance(premier[0], premier[1], dernier[0], dernier[1]) < 0.04;
 
             const iconeDepart = L.divIcon({
-                html: `<div class="endpoint-badge endpoint-start" title="Départ">▶</div>`,
+                html: `<div id="endpoint-badge-start" class="flag-badge start" title="Départ">${creerSvgDamier('start')}</div>`,
                 className: '',
-                iconSize: [28, 28],
-                iconAnchor: [14, 14]
+                iconSize: [44, 44],
+                iconAnchor: memePoint ? [48, 22] : [22, 22]
             });
 
             const mDepart = L.marker([premier[0], premier[1]], {
@@ -528,14 +597,19 @@
                 interactive: true,
                 zIndexOffset: 900
             }).addTo(map);
-            mDepart.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>▶ Départ</b><br>Km 0,0</div>`);
+            mDepart.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>Départ</b><br>Km 0,0</div>`);
             marqueursExtremites.push(mDepart);
 
             const iconeArrivee = L.divIcon({
-                html: `<div class="endpoint-badge endpoint-end" title="Arrivée">🏁</div>`,
+                html: `
+                    <div id="endpoint-badge-end" class="flag-badge finish" title="Arrivée">
+                        ${creerSvgDamier('finish')}
+                        <span class="flag-finish-label">finish</span>
+                    </div>
+                `,
                 className: '',
-                iconSize: [28, 28],
-                iconAnchor: memePoint ? [24, 6] : [14, 14]
+                iconSize: [44, 44],
+                iconAnchor: memePoint ? [-4, 22] : [22, 22]
             });
 
             const mArrivee = L.marker([dernier[0], dernier[1]], {
@@ -543,34 +617,24 @@
                 interactive: true,
                 zIndexOffset: 905
             }).addTo(map);
-            mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>🏁 Arrivée</b><br>Km ${distTotale.toFixed(1)}</div>`);
+            mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>Finish</b><br>Km ${distTotale.toFixed(1)}</div>`);
             marqueursExtremites.push(mArrivee);
 
-            // Placement régulier de flèches indiquant le sens de circulation le long de la trace
-            const cibleFleches = distTotale < 10 ? 6 : distTotale < 30 ? 10 : distTotale < 80 ? 14 : 18;
-            const pasIndex = Math.max(1, Math.floor((points.length - 2) / cibleFleches));
+            const cibleSegments = distTotale < 12 ? 12 : distTotale < 40 ? 20 : distTotale < 100 ? 26 : 34;
+            const pasIndex = Math.max(1, Math.floor((points.length - 1) / cibleSegments));
 
-            for (let i = pasIndex; i < points.length - 1; i += pasIndex) {
-                const [latA, lonA] = points[i];
-                const [latB, lonB] = points[Math.min(points.length - 1, i + 1)];
-                const distSegKm = calculerDistance(latA, lonA, latB, lonB);
-                if (distSegKm < 0.005) continue;
-
-                const cap = calculerCapDegres(latA, lonA, latB, lonB);
-                const iconeFleche = L.divIcon({
-                    html: `<div class="direction-arrow-pill" style="transform: rotate(${cap}deg);" title="Sens de circulation">➤</div>`,
-                    className: '',
-                    iconSize: [20, 20],
-                    iconAnchor: [10, 10]
+            for (let i = 0; i < points.length - 1; i += pasIndex) {
+                const j = Math.min(points.length - 1, i + 1);
+                if (calculerDistance(points[i][0], points[i][1], points[j][0], points[j][1]) < 0.008) continue;
+                samplesChevrons.push({
+                    latA: points[i][0],
+                    lonA: points[i][1],
+                    latB: points[j][0],
+                    lonB: points[j][1]
                 });
-
-                const mFleche = L.marker([latA, lonA], {
-                    icon: iconeFleche,
-                    interactive: false,
-                    zIndexOffset: 400
-                }).addTo(map);
-                marqueursSensCirculation.push(mFleche);
             }
+
+            rafraichirChevronsEcran();
         }
 
         // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
@@ -1425,7 +1489,7 @@
                 document.getElementById('stat-dist').innerText = distanceTotale.toFixed(1);
                 document.getElementById('stat-denivele').innerText = Math.round(denivelePositif);
                 document.getElementById('gpx-panel').style.display = 'block';
-                setTimeout(() => map.invalidateSize(), 300); 
+                setTimeout(() => { map.invalidateSize(); rafraichirChevronsEcran(); }, 300); 
 
                 genererGraphique(labelsOptimises, altitudeOptimisee, distancesOptimisees);
                 mettreAJourAffichageMode();
