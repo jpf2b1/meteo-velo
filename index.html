@@ -293,7 +293,7 @@
                 <div class="stat-chip">🗓️ <input type="datetime-local" id="date-depart" class="input-date"></div>
                 <div class="stat-chip">📏 <span id="stat-dist">0</span> km • ⛰️ <span id="stat-denivele">0</span> m</div>
                 <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25" min="10" max="50"> km/h</div>
-                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="5.8" min="2.5" max="20" step="0.1"> min/km GAP</div>
+                <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="6.1" min="2.5" max="20" step="0.1"> min/km GAP</div>
                 <div style="display:flex; gap:5px; align-items:center;">
                     <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ Montées 🔽</button>
                     <button id="btn-toggle-legende" class="btn-toggle">Légende 🔼</button>
@@ -448,7 +448,7 @@
             }
         });
 
-        // ------------- MODE TRAIL : CALCUL GAP SEGMENT PAR SEGMENT (TYPE STRAVA) -------------
+        // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
         function formaterTA(minutes) {
             const totalMins = Math.max(0, Math.round(minutes));
             const h = Math.floor(totalMins / 60);
@@ -457,25 +457,22 @@
         }
 
         // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // - Sur le plat (0%) : ~1.0
-        // - En montée : hausse progressive de l'effort / ralentissement
-        // - En descente : gain d'allure jusqu'à ~ -10% à -12%, puis plafonné / modéré
+        // Calibré sur le profil "Trail nocturne BBA" (16,42 km, ~490 m D+, 1h47:18, 6:32/km)
         function calculerFacteurGAP(pentePct) {
-            const g = Math.max(-45, Math.min(45, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
+            const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
             if (g >= 0) {
-                // Courbe inspirée des modèles GAP / coût énergétique en montée
-                const facteur = 1 + 4.8 * g + 14.5 * g * g;
-                return Math.max(0.65, Math.min(5.5, facteur));
+                // Montée progressive adaptée au trail vallonné
+                const facteur = 1 + 4.3 * g + 11.5 * g * g;
+                return Math.max(0.75, Math.min(4.5, facteur));
             } else {
-                // Descente : gain jusqu'à ~ -11% (g = -0.11), puis atténuation sur très fortes pentes
-                const gainMax = 0.24;
-                const penteOptimale = 0.11;
+                // Descente : gain modéré autour de -10% (g = -0.10), puis atténué sur pentes fortes
+                const gainMax = 0.16;
+                const penteOptimale = 0.10;
                 const absG = Math.abs(g);
                 const ratio = absG / penteOptimale;
-                // Courbe en cloche douce : atteint son maximum vers ratio = 1 puis redescend légèrement
                 const gain = gainMax * (ratio * Math.exp(1 - ratio));
-                return Math.max(0.68, Math.min(1.6, 1 - gain));
+                return Math.max(0.78, Math.min(1.35, 1 - gain));
             }
         }
 
@@ -581,7 +578,7 @@
 
         function estimerMinutesEffortPourDistance(kmCible) {
             if (!donneesGPX.length || !statsTrailCourantes.cumulMinutesParPoint.length) {
-                const allure = parseFloat(document.getElementById('allure-trail').value) || 5.8;
+                const allure = parseFloat(document.getElementById('allure-trail').value) || 6.1;
                 return kmCible * allure;
             }
             const idx = trouverIndexPointPlusProcheDistance(kmCible);
@@ -647,7 +644,6 @@
                 return liste;
             }
 
-            // Mode Trail : espacement selon la distance GAP cumulée
             const totalGapKm = cumulGapOptimise[cumulGapOptimise.length - 1] || distanceTotale;
             const intervalleGap = totalGapKm < 25 ? 4 : totalGapKm < 60 ? 7 : totalGapKm < 120 ? 12 : 20;
 
@@ -770,7 +766,7 @@
                 return;
             }
 
-            const allureGapPlat = parseFloat(document.getElementById('allure-trail').value) || 5.8;
+            const allureGapPlat = parseFloat(document.getElementById('allure-trail').value) || 6.1;
             const altitudes = graphiqueAltitude ? graphiqueAltitude.data.datasets[0].data : donneesGPX.map(() => 0);
             statsTrailCourantes = calculerStatsTrailGAP(donneesGPX, altitudes, allureGapPlat);
 
