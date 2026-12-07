@@ -411,6 +411,8 @@
         let derniereTraceContexte = null;
         let distanceTotaleGPX = 0;
         let repriseEnCours = false;
+        let timestampRecalageGPS = null;
+        let distanceRecalageGPS = null;
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -449,7 +451,12 @@
             } catch (e) { return null; }
         }
 
-        function actualiserPositionGPSParcours(recentrerVue = false) {
+        function reinitialiserRecalageGPS() {
+            timestampRecalageGPS = null;
+            distanceRecalageGPS = null;
+        }
+
+        function actualiserPositionGPSParcours(recentrerVue = false, recalerHeureActuelle = false) {
             if (!navigator.geolocation || !donneesGPX.length) return;
             navigator.geolocation.getCurrentPosition(
                 (pos) => {
@@ -468,8 +475,13 @@
 
                     if (distMin < 2) {
                         distanceCyclisteActuelle = donneesGPX[indexPlusProche].distance;
+                        if (recalerHeureActuelle) {
+                            timestampRecalageGPS = Math.floor(Date.now() / 1000);
+                            distanceRecalageGPS = distanceCyclisteActuelle;
+                        }
                         mettreAJourPointeur(indexPlusProche, false);
                         mettreAJourTraceParcourue();
+                        mettreAJourAffichageMode();
                         if (pointsMeteoParcours.length > 0) {
                             ajouterVentSurParcours(pointsMeteoParcours);
                         }
@@ -492,8 +504,12 @@
 
                 document.getElementById('btn-reload').style.display = 'flex';
                 const distancePrecedente = distanceCyclisteActuelle;
+                const recalageTsPrecedent = timestampRecalageGPS;
+                const recalageKmPrecedent = distanceRecalageGPS;
 
                 traiterGPX(gpxHistorique);
+                timestampRecalageGPS = recalageTsPrecedent;
+                distanceRecalageGPS = recalageKmPrecedent;
 
                 if (distancePrecedente > 0.01 && donneesGPX.length > 0) {
                     const idxPrecedent = trouverIndexPointPlusProcheDistance(distancePrecedente);
@@ -505,7 +521,7 @@
                     }
                 }
 
-                actualiserPositionGPSParcours(false);
+                actualiserPositionGPSParcours(false, false);
             } finally {
                 setTimeout(() => {
                     repriseEnCours = false;
@@ -546,7 +562,7 @@
             if (gpxHistorique) {
                 trackEvent('charger_historique_gpx', { mode: modeActuel });
                 traiterGPX(gpxHistorique);
-                actualiserPositionGPSParcours(false);
+                actualiserPositionGPSParcours(false, false);
             }
             this.innerHTML = "🔄 Historique";
         });
@@ -948,6 +964,32 @@
             return statsTrailCourantes.cumulGapKmParPoint[idx] ?? kmCible;
         }
 
+        function calculerHeureArriveePoint(ptKm, estTrail, vitMoy, tempsDepart) {
+            const aRecalageGPS = (
+                typeof timestampRecalageGPS === 'number' &&
+                Number.isFinite(timestampRecalageGPS) &&
+                typeof distanceRecalageGPS === 'number' &&
+                Number.isFinite(distanceRecalageGPS)
+            );
+
+            if (aRecalageGPS) {
+                if (estTrail) {
+                    const effortPoint = estimerMinutesEffortPourDistance(ptKm);
+                    const effortRef = estimerMinutesEffortPourDistance(distanceRecalageGPS);
+                    const deltaMinutes = Math.max(0, effortPoint - effortRef);
+                    return timestampRecalageGPS + deltaMinutes * 60;
+                } else {
+                    const deltaKm = Math.max(0, ptKm - distanceRecalageGPS);
+                    return timestampRecalageGPS + (deltaKm / vitMoy) * 3600;
+                }
+            }
+
+            if (estTrail) {
+                return tempsDepart + estimerMinutesEffortPourDistance(ptKm) * 60;
+            }
+            return tempsDepart + (ptKm / vitMoy) * 3600;
+        }
+
         function construirePointsMeteoSelonMode(ctx) {
             if (!ctx || !ctx.donneesGPX.length) return [];
 
@@ -1125,10 +1167,8 @@
                 const distKm = distanceTotaleGPX || (donneesGPX[donneesGPX.length - 1]?.distance ?? 0);
                 const dureeHeures = vitMoy > 0 ? distKm / vitMoy : 0;
                 const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
-                const heureArriveeSec = Number.isFinite(tempsDepartSec)
-                    ? tempsDepartSec + dureeHeures * 3600
-                    : null;
-                const heureArriveeTxt = heureArriveeSec != null
+                const heureArriveeSec = calculerHeureArriveePoint(distKm, false, vitMoy, tempsDepartSec);
+                const heureArriveeTxt = Number.isFinite(heureArriveeSec)
                     ? new Date(heureArriveeSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
                     : '--:--';
 
@@ -1153,10 +1193,9 @@
             statsTrailCourantes = calculerStatsTrailGAP(donneesGPX, altitudes, allureGapPlat);
 
             const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
-            const heureArriveeSec = Number.isFinite(tempsDepartSec)
-                ? tempsDepartSec + statsTrailCourantes.taTotalMinutes * 60
-                : null;
-            const heureArriveeTxt = heureArriveeSec != null
+            const distKm = distanceTotaleGPX || (donneesGPX[donneesGPX.length - 1]?.distance ?? 0);
+            const heureArriveeSec = calculerHeureArriveePoint(distKm, true, 25.4, tempsDepartSec);
+            const heureArriveeTxt = Number.isFinite(heureArriveeSec)
                 ? new Date(heureArriveeSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
                 : '--:--';
 
@@ -1528,6 +1567,7 @@
             sessionChargementId++;
             const currentSession = sessionChargementId;
             sunsetUnixTrail = null;
+            reinitialiserRecalageGPS();
             
             const xmlDoc = new DOMParser().parseFromString(xmlTexte, "text/xml");
             const trackPoints = xmlDoc.getElementsByTagName("trkpt");
@@ -1726,6 +1766,7 @@
             if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
         });
         document.getElementById('date-depart').addEventListener('change', () => {
+            reinitialiserRecalageGPS();
             mettreAJourAffichageMode();
             if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
         });
@@ -1754,10 +1795,7 @@
                     return; 
                 }
 
-                const minutesEffortPoint = estTrail ? estimerMinutesEffortPourDistance(pt.km) : 0;
-                const hArrivee = estTrail
-                    ? tempsDepart + minutesEffortPoint * 60
-                    : tempsDepart + (pt.km / vitMoy) * 3600;
+                const hArrivee = calculerHeureArriveePoint(pt.km, estTrail, vitMoy, tempsDepart);
 
                 fetch(`${urlRelaisMeteo}/?lat=${pt.lat}&lon=${pt.lon}&type=forecast`)
                 .then(async (r) => {
@@ -1949,8 +1987,11 @@
                     
                     if (distMin < 2) {
                         distanceCyclisteActuelle = donneesGPX[indexPlusProche].distance;
+                        timestampRecalageGPS = Math.floor(Date.now() / 1000);
+                        distanceRecalageGPS = distanceCyclisteActuelle;
                         mettreAJourPointeur(indexPlusProche, false);
                         mettreAJourTraceParcourue();
+                        mettreAJourAffichageMode();
                         ajouterVentSurParcours(pointsMeteoParcours);
                     }
                 }
