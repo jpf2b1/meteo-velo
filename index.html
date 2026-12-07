@@ -398,7 +398,7 @@
         chevronLayerEl.className = 'trace-chevron-layer';
         overlayPane.appendChild(chevronLayerEl);
 
-        let traceGPXLayer = null, graphiqueAltitude = null;
+        let traceGPXLayer = null, traceParcourueLayer = null, graphiqueAltitude = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
         let marqueursDistance = [], marqueursExtremites = [];
@@ -514,6 +514,7 @@
                 trackEvent('changer_theme', { theme: 'dark' });
             }
             
+            mettreAJourTraceParcourue();
             rafraichirChevronsEcran();
             if (donneesGPX.length > 0 && graphiqueAltitude) {
                 const labelsDistance = donneesGPX.map(p => p.distance.toFixed(1));
@@ -522,6 +523,40 @@
                 genererGraphique(labelsDistance, altTemp, rawDistances);
             }
         });
+
+        // ------------- PARTIE DÉJÀ COURUE / ROULÉE SUR LA CARTE -------------
+        function mettreAJourTraceParcourue() {
+            if (traceParcourueLayer) {
+                map.removeLayer(traceParcourueLayer);
+                traceParcourueLayer = null;
+            }
+
+            if (!donneesGPX.length || !latlngsGlobaux.length || distanceCyclisteActuelle <= 0.01) {
+                return;
+            }
+
+            const pointsParcourus = [];
+            for (let i = 0; i < donneesGPX.length; i++) {
+                pointsParcourus.push([donneesGPX[i].lat, donneesGPX[i].lon]);
+                if (donneesGPX[i].distance >= distanceCyclisteActuelle) {
+                    break;
+                }
+            }
+
+            if (pointsParcourus.length >= 2) {
+                const isDark = document.body.getAttribute('data-theme') === 'dark';
+                const couleurParcourue = isDark ? '#10ac84' : '#059669';
+
+                traceParcourueLayer = L.polyline(pointsParcourus, {
+                    color: couleurParcourue,
+                    weight: 6,
+                    opacity: 0.95,
+                    lineCap: 'round',
+                    lineJoin: 'round'
+                }).addTo(map);
+                traceParcourueLayer.bringToFront();
+            }
+        }
 
         // ------------- DÉPART, ARRIVÉE (DAMIER + FINISH) ET FLÈCHES ADAPTATIVES -------------
         function creerSvgDamier(uidSuffix) {
@@ -690,8 +725,6 @@
             return `${h}h${String(m).padStart(2, '0')}`;
         }
 
-        // Facteur multiplicateur de temps par rapport à l'allure GAP sur le plat (pente en %)
-        // Recalé avec allure GAP par défaut à 5.9 min/km sur la trace de référence
         function calculerFacteurGAP(pentePct) {
             const g = Math.max(-40, Math.min(40, Number.isFinite(pentePct) ? pentePct : 0)) / 100;
 
@@ -1096,8 +1129,11 @@
                 if (d < distMin) { distMin = d; indexPlusProche = i; }
             }
             if (distMin > 2) return;
-            
+
+            distanceCyclisteActuelle = donneesGPX[indexPlusProche].distance;
             mettreAJourPointeur(indexPlusProche, false);
+            mettreAJourTraceParcourue();
+            ajouterVentSurParcours(pointsMeteoParcours);
             
             const content = document.getElementById('panel-content');
             if (content.style.display === 'none') {
@@ -1109,6 +1145,10 @@
 
         function mettreAJourPointeur(index, recentrerCarte = true) {
             indexPositionCycliste = index;
+            if (donneesGPX[index]) {
+                distanceCyclisteActuelle = donneesGPX[index].distance;
+            }
+            mettreAJourTraceParcourue();
             if (graphiqueAltitude) graphiqueAltitude.update();
             if (marqueurPositionPointer) map.removeLayer(marqueurPositionPointer);
             
@@ -1404,6 +1444,7 @@
             
             indexPositionCycliste = null;
             distanceCyclisteActuelle = 0; 
+            if (traceParcourueLayer) { map.removeLayer(traceParcourueLayer); traceParcourueLayer = null; }
             if (marqueurPositionPointer) map.removeLayer(marqueurPositionPointer);
             if (traceMonteeActive) { map.removeLayer(traceMonteeActive); traceMonteeActive = null; }
             if (marqueurSommetActif) { map.removeLayer(marqueurSommetActif); marqueurSommetActif = null; }
@@ -1787,6 +1828,7 @@
                     if (distMin < 2) {
                         distanceCyclisteActuelle = donneesGPX[indexPlusProche].distance;
                         mettreAJourPointeur(indexPlusProche, false);
+                        mettreAJourTraceParcourue();
                         ajouterVentSurParcours(pointsMeteoParcours);
                     }
                 }
