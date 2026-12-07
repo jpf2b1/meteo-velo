@@ -670,18 +670,18 @@
 
         function obtenirConfigFlechesParZoom(zoom) {
             if (zoom <= 10) {
-                return { espacementMinPx: 145, taillePx: 20, maxFleches: 28 };
+                return { espacementMinPx: 145, taillePx: 20, maxFleches: 40 };
             }
             if (zoom <= 11) {
-                return { espacementMinPx: 120, taillePx: 19, maxFleches: 36 };
+                return { espacementMinPx: 120, taillePx: 19, maxFleches: 55 };
             }
             if (zoom <= 12) {
-                return { espacementMinPx: 95, taillePx: 17, maxFleches: 48 };
+                return { espacementMinPx: 95, taillePx: 17, maxFleches: 75 };
             }
             if (zoom <= 14) {
-                return { espacementMinPx: 75, taillePx: 16, maxFleches: 65 };
+                return { espacementMinPx: 72, taillePx: 16, maxFleches: 120 };
             }
-            return { espacementMinPx: 60, taillePx: 15, maxFleches: 85 };
+            return { espacementMinPx: 58, taillePx: 16, maxFleches: 180 };
         }
 
         function nettoyerRepereTrace() {
@@ -698,9 +698,14 @@
             const { espacementMinPx, taillePx, maxFleches } = obtenirConfigFlechesParZoom(zoom);
             const isDark = document.body.getAttribute('data-theme') === 'dark';
 
+            const sizeCarte = map.getSize();
+            const topLeftLayer = map.containerPointToLayerPoint([-80, -80]);
+            const bottomRightLayer = map.containerPointToLayerPoint([sizeCarte.x + 80, sizeCarte.y + 80]);
+            const boundsEcran = L.bounds(topLeftLayer, bottomRightLayer);
+
             const ptsEcran = latlngsGlobaux.map(ll => map.latLngToLayerPoint(ll));
             let cumulPx = 0;
-            let prochainSeuilPx = espacementMinPx * 0.55;
+            let prochainSeuilPx = espacementMinPx * 0.4;
             let nbFlechesAjoutees = 0;
 
             const couleurRemplissage = isDark ? '#fff176' : '#ffffff';
@@ -714,33 +719,37 @@
                 const dx = curr.x - prev.x;
                 const dy = curr.y - prev.y;
                 const segLen = Math.hypot(dx, dy);
-                if (segLen < 0.5) continue;
+                if (segLen < 0.1) continue;
 
                 cumulPx += segLen;
 
                 if (cumulPx >= prochainSeuilPx) {
-                    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
                     const midX = (prev.x + curr.x) / 2;
                     const midY = (prev.y + curr.y) / 2;
-                    const svgW = Math.round(taillePx * 1.15);
 
-                    const el = document.createElement('div');
-                    el.className = 'trace-direction-arrow';
-                    el.style.width = `${svgW}px`;
-                    el.style.height = `${taillePx}px`;
-                    el.style.left = `${midX - svgW / 2}px`;
-                    el.style.top = `${midY - taillePx / 2}px`;
-                    el.style.transform = `rotate(${angleDeg}deg)`;
-                    el.innerHTML = creerSvgFlecheSens(taillePx, couleurRemplissage, couleurContour);
-                    chevronLayerEl.appendChild(el);
+                    if (boundsEcran.contains(L.point(midX, midY))) {
+                        const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                        const svgW = Math.round(taillePx * 1.15);
 
-                    nbFlechesAjoutees++;
+                        const el = document.createElement('div');
+                        el.className = 'trace-direction-arrow';
+                        el.style.width = `${svgW}px`;
+                        el.style.height = `${taillePx}px`;
+                        el.style.left = `${midX - svgW / 2}px`;
+                        el.style.top = `${midY - taillePx / 2}px`;
+                        el.style.transform = `rotate(${angleDeg}deg)`;
+                        el.innerHTML = creerSvgFlecheSens(taillePx, couleurRemplissage, couleurContour);
+                        chevronLayerEl.appendChild(el);
+
+                        nbFlechesAjoutees++;
+                    }
+
                     prochainSeuilPx = cumulPx + espacementMinPx;
                 }
             }
         }
 
-        map.on('moveend zoomend', rafraichirChevronsEcran);
+        map.on('moveend zoomend viewreset', rafraichirChevronsEcran);
 
         function afficherDepartArriveeEtSens(points, distTotale) {
             nettoyerRepereTrace();
