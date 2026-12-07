@@ -55,6 +55,9 @@
             --trail-bg: rgba(15, 118, 110, 0.1);
             --night-badge-bg: rgba(217, 119, 6, 0.16);
             --night-badge-text: #b45309;
+            --gps-sync-bg: rgba(5, 150, 105, 0.15);
+            --gps-sync-border: #059669;
+            --gps-sync-text: #047857;
         }
 
         [data-theme="dark"] {
@@ -79,6 +82,9 @@
             --trail-bg: rgba(45, 212, 191, 0.12);
             --night-badge-bg: rgba(251, 191, 36, 0.18);
             --night-badge-text: #fbbf24;
+            --gps-sync-bg: rgba(16, 172, 132, 0.2);
+            --gps-sync-border: #10ac84;
+            --gps-sync-text: #34d399;
         }
 
         body, html { 
@@ -164,6 +170,18 @@
             display: none; background: var(--trail-bg); border: 1px solid var(--trail-accent);
             color: var(--text-primary); border-radius: 6px; padding: 4px 7px; font-size: 11px;
             font-weight: 600; margin-bottom: 5px; line-height: 1.25;
+        }
+        .gps-recaled-badge {
+            display: none;
+            margin-left: 6px;
+            padding: 1px 6px;
+            border-radius: 999px;
+            background: var(--gps-sync-bg);
+            border: 1px solid var(--gps-sync-border);
+            color: var(--gps-sync-text);
+            font-size: 10px;
+            font-weight: 700;
+            white-space: nowrap;
         }
         .lampe-badge {
             display: none;
@@ -280,18 +298,23 @@
             border-color: #ef4444;
         }
         .flag-badge svg {
-            width: 22px;
-            height: 22px;
+            width: 20px;
+            height: 20px;
             display: block;
         }
-        .flag-finish-label {
+        .flag-label {
             margin-top: 1px;
-            font-size: 8.5px;
+            font-size: 8px;
             font-weight: 800;
             letter-spacing: 0.2px;
             line-height: 1;
+            text-transform: uppercase;
+        }
+        .flag-start-label {
+            color: #14532d;
+        }
+        .flag-finish-label {
             color: #7f1d1d;
-            text-transform: lowercase;
         }
 
         .trace-chevron-layer {
@@ -367,10 +390,12 @@
 
             <div id="velo-duree-banner">
                 <span id="velo-duree-texte"></span>
+                <span id="velo-gps-badge" class="gps-recaled-badge">GPS recalé</span>
             </div>
 
             <div id="trail-ta-banner">
                 <span id="trail-ta-texte"></span>
+                <span id="trail-gps-badge" class="gps-recaled-badge">GPS recalé</span>
                 <span id="trail-lampe-badge" class="lampe-badge"></span>
             </div>
             
@@ -449,6 +474,15 @@
                     req.onerror = () => resolve(null);
                 });
             } catch (e) { return null; }
+        }
+
+        function estRecalageGPSActif() {
+            return (
+                typeof timestampRecalageGPS === 'number' &&
+                Number.isFinite(timestampRecalageGPS) &&
+                typeof distanceRecalageGPS === 'number' &&
+                Number.isFinite(distanceRecalageGPS)
+            );
         }
 
         function reinitialiserRecalageGPS() {
@@ -655,10 +689,10 @@
             }
         }
 
-        // ------------- DÉPART, ARRIVÉE (DAMIER + FINISH) ET FLÈCHES ADAPTATIVES -------------
+        // ------------- START / FINISH (DAMIER) ET FLÈCHES ADAPTATIVES -------------
         function creerSvgDamier(uidSuffix) {
             return `
-                <svg viewBox="0 0 28 24" aria-hidden="true">
+                <svg viewBox="0 0 28 22" aria-hidden="true">
                     <defs>
                         <pattern id="damier-${uidSuffix}" width="8" height="8" patternUnits="userSpaceOnUse">
                             <rect x="0" y="0" width="4" height="4" fill="#111827" />
@@ -667,8 +701,8 @@
                             <rect x="4" y="4" width="4" height="4" fill="#111827" />
                         </pattern>
                     </defs>
-                    <line x1="6" y1="3" x2="6" y2="21" stroke="#111827" stroke-width="2.4" stroke-linecap="round" />
-                    <path d="M6 4 Q14 2 23 5 L23 14 Q14 11 6 13 Z" fill="url(#damier-${uidSuffix})" stroke="#111827" stroke-width="1.3" stroke-linejoin="round" />
+                    <line x1="6" y1="2" x2="6" y2="20" stroke="#111827" stroke-width="2.4" stroke-linecap="round" />
+                    <path d="M6 3 Q14 1 23 4 L23 13 Q14 10 6 12 Z" fill="url(#damier-${uidSuffix})" stroke="#111827" stroke-width="1.3" stroke-linejoin="round" />
                 </svg>
             `;
         }
@@ -779,7 +813,12 @@
             const memePoint = calculerDistance(premier[0], premier[1], dernier[0], dernier[1]) < 0.04;
 
             const iconeDepart = L.divIcon({
-                html: `<div id="endpoint-badge-start" class="flag-badge start" title="Départ">${creerSvgDamier('start')}</div>`,
+                html: `
+                    <div id="endpoint-badge-start" class="flag-badge start" title="START">
+                        ${creerSvgDamier('start')}
+                        <span class="flag-label flag-start-label">start</span>
+                    </div>
+                `,
                 className: '',
                 iconSize: [44, 44],
                 iconAnchor: memePoint ? [48, 22] : [22, 22]
@@ -790,14 +829,14 @@
                 interactive: true,
                 zIndexOffset: 900
             }).addTo(map);
-            mDepart.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>Départ</b><br>Km 0,0</div>`);
+            mDepart.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>START</b><br>Km 0,0</div>`);
             marqueursExtremites.push(mDepart);
 
             const iconeArrivee = L.divIcon({
                 html: `
-                    <div id="endpoint-badge-end" class="flag-badge finish" title="Arrivée">
+                    <div id="endpoint-badge-end" class="flag-badge finish" title="FINISH">
                         ${creerSvgDamier('finish')}
-                        <span class="flag-finish-label">finish</span>
+                        <span class="flag-label flag-finish-label">finish</span>
                     </div>
                 `,
                 className: '',
@@ -810,7 +849,7 @@
                 interactive: true,
                 zIndexOffset: 905
             }).addTo(map);
-            mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>Finish</b><br>Km ${distTotale.toFixed(1)}</div>`);
+            mArrivee.bindPopup(`<div style="text-align:center; font-family:sans-serif; font-size:13px;"><b>FINISH</b><br>Km ${distTotale.toFixed(1)}</div>`);
             marqueursExtremites.push(mArrivee);
 
             rafraichirChevronsEcran();
@@ -965,14 +1004,7 @@
         }
 
         function calculerHeureArriveePoint(ptKm, estTrail, vitMoy, tempsDepart) {
-            const aRecalageGPS = (
-                typeof timestampRecalageGPS === 'number' &&
-                Number.isFinite(timestampRecalageGPS) &&
-                typeof distanceRecalageGPS === 'number' &&
-                Number.isFinite(distanceRecalageGPS)
-            );
-
-            if (aRecalageGPS) {
+            if (estRecalageGPSActif()) {
                 if (estTrail) {
                     const effortPoint = estimerMinutesEffortPourDistance(ptKm);
                     const effortRef = estimerMinutesEffortPourDistance(distanceRecalageGPS);
@@ -1138,6 +1170,7 @@
 
         function mettreAJourAffichageMode() {
             const estTrail = modeActuel === 'trail';
+            const recalageActif = estRecalageGPSActif();
             document.body.setAttribute('data-mode', modeActuel);
             document.getElementById('btn-mode-velo').classList.toggle('active', !estTrail);
             document.getElementById('btn-mode-trail').classList.toggle('active', estTrail);
@@ -1146,12 +1179,16 @@
 
             const veloBanner = document.getElementById('velo-duree-banner');
             const veloTexteEl = document.getElementById('velo-duree-texte');
+            const veloGpsBadge = document.getElementById('velo-gps-badge');
             const banner = document.getElementById('trail-ta-banner');
             const texteEl = document.getElementById('trail-ta-texte');
+            const trailGpsBadge = document.getElementById('trail-gps-badge');
             const badgeEl = document.getElementById('trail-lampe-badge');
 
             badgeEl.style.display = 'none';
             badgeEl.textContent = '';
+            veloGpsBadge.style.display = 'none';
+            trailGpsBadge.style.display = 'none';
 
             if (!estTrail) {
                 banner.style.display = 'none';
@@ -1177,6 +1214,9 @@
                     `${distKm.toFixed(2)} km • ` +
                     `Moy. ${vitMoy.toFixed(1)} km/h • ` +
                     `Arr. <b>${heureArriveeTxt}</b>`;
+                if (recalageActif) {
+                    veloGpsBadge.style.display = 'inline-block';
+                }
                 return;
             }
 
@@ -1204,6 +1244,10 @@
                 `${statsTrailCourantes.distanceGapKm.toFixed(1)} km GAP • ` +
                 `Moy. ${statsTrailCourantes.allureGapMoyenne.toFixed(1)} min/km • ` +
                 `Arr. <b>${heureArriveeTxt}</b>`;
+
+            if (recalageActif) {
+                trailGpsBadge.style.display = 'inline-block';
+            }
 
             if (sunsetUnixTrail && heureArriveeSec != null && heureArriveeSec >= sunsetUnixTrail - 30 * 60) {
                 const sunsetFmt = new Date(sunsetUnixTrail * 1000).toLocaleTimeString('fr-FR', {
@@ -1775,7 +1819,7 @@
             if (!pt.meteoCache) return "";
             const { temp, ress, probaPluie, desc } = pt.meteoCache;
             const titreSommet = pt.estSommet ? `<div style="font-weight: bold; color: #ff6b81; font-size: 13px; margin-bottom: 3px;">⛰️ ${pt.nomSommet}</div>` : '';
-            const titreArrivee = pt.estArrivee ? `<div style="font-weight: bold; color: #10ac84; font-size: 13px; margin-bottom: 3px;">🏁 Arrivée (Km ${pt.km})</div>` : '';
+            const titreArrivee = pt.estArrivee ? `<div style="font-weight: bold; color: #10ac84; font-size: 13px; margin-bottom: 3px;">🏁 FINISH (Km ${pt.km})</div>` : '';
             const detailPluie = probaPluie > 0 ? `<div style="color: #54a0ff; margin-top: 4px;"><b>💧 Pluie : ${probaPluie}% de risque</b></div>` : '';
             return `<div style="text-align: center; font-family: sans-serif; font-size: 13px; line-height: 1.4;">${titreSommet}${titreArrivee}<div class="temp-popup" style="font-weight: bold; color: var(--border-panel); font-size: 18px; margin-bottom: 2px;">🌡️ ${temp}°C</div><div style="color: var(--text-primary);">Ressenti : <b>${ress}°C</b></div>${detailPluie}<div style="text-transform: capitalize; color: var(--text-secondary); margin-top: 5px;">${desc}</div></div>`;
         }
