@@ -410,6 +410,7 @@
         let sunsetUnixTrail = null;
         let derniereTraceContexte = null;
         let distanceTotaleGPX = 0;
+        let repriseEnCours = false;
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -448,6 +449,70 @@
             } catch (e) { return null; }
         }
 
+        function actualiserPositionGPSParcours(recentrerVue = false) {
+            if (!navigator.geolocation || !donneesGPX.length) return;
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const lat = pos.coords.latitude;
+                    const lon = pos.coords.longitude;
+                    let indexPlusProche = 0;
+                    let distMin = Infinity;
+
+                    for (let i = 0; i < donneesGPX.length; i++) {
+                        const d = calculerDistance(lat, lon, donneesGPX[i].lat, donneesGPX[i].lon);
+                        if (d < distMin) {
+                            distMin = d;
+                            indexPlusProche = i;
+                        }
+                    }
+
+                    if (distMin < 2) {
+                        distanceCyclisteActuelle = donneesGPX[indexPlusProche].distance;
+                        mettreAJourPointeur(indexPlusProche, false);
+                        mettreAJourTraceParcourue();
+                        if (pointsMeteoParcours.length > 0) {
+                            ajouterVentSurParcours(pointsMeteoParcours);
+                        }
+                        if (recentrerVue) {
+                            map.panTo([lat, lon]);
+                        }
+                    }
+                },
+                () => {},
+                { enableHighAccuracy: true, maximumAge: 10000, timeout: 8000 }
+            );
+        }
+
+        async function reprendreDerniereTraceEtPosition() {
+            if (repriseEnCours) return;
+            repriseEnCours = true;
+            try {
+                const gpxHistorique = await chargerDernierGPX();
+                if (!gpxHistorique) return;
+
+                document.getElementById('btn-reload').style.display = 'flex';
+                const distancePrecedente = distanceCyclisteActuelle;
+
+                traiterGPX(gpxHistorique);
+
+                if (distancePrecedente > 0.01 && donneesGPX.length > 0) {
+                    const idxPrecedent = trouverIndexPointPlusProcheDistance(distancePrecedente);
+                    distanceCyclisteActuelle = distancePrecedente;
+                    mettreAJourPointeur(idxPrecedent, false);
+                    mettreAJourTraceParcourue();
+                    if (pointsMeteoParcours.length > 0) {
+                        ajouterVentSurParcours(pointsMeteoParcours);
+                    }
+                }
+
+                actualiserPositionGPSParcours(false);
+            } finally {
+                setTimeout(() => {
+                    repriseEnCours = false;
+                }, 600);
+            }
+        }
+
         window.addEventListener('load', async () => {
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
             
@@ -458,8 +523,20 @@
                 if (window.location.search.includes('shared=true')) {
                     window.history.replaceState({}, document.title, "./");
                     trackEvent('ouvrir_gpx_partage', { mode: modeActuel });
-                    traiterGPX(gpxHistorique); 
                 }
+                await reprendreDerniereTraceEtPosition();
+            }
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                reprendreDerniereTraceEtPosition();
+            }
+        });
+
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted || document.visibilityState === 'visible') {
+                reprendreDerniereTraceEtPosition();
             }
         });
 
@@ -469,6 +546,7 @@
             if (gpxHistorique) {
                 trackEvent('charger_historique_gpx', { mode: modeActuel });
                 traiterGPX(gpxHistorique);
+                actualiserPositionGPSParcours(false);
             }
             this.innerHTML = "🔄 Historique";
         });
