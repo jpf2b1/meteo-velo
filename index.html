@@ -594,6 +594,9 @@
             
             mettreAJourTraceParcourue();
             rafraichirChevronsEcran();
+            if (indexPositionCycliste !== null && donneesGPX[indexPositionCycliste]) {
+                mettreAJourPointeur(indexPositionCycliste, false);
+            }
             if (donneesGPX.length > 0 && graphiqueAltitude) {
                 const labelsDistance = donneesGPX.map(p => p.distance.toFixed(1));
                 const altTemp = graphiqueAltitude.data.datasets[0].data;
@@ -1230,23 +1233,38 @@
             }
         });
 
-        function mettreAJourPointeur(index, recentrerCarte = true) {
+        function mettreAJourPointeur(index, recentrerCarte = true, zoomCible = null) {
+            if (!donneesGPX[index]) return;
             indexPositionCycliste = index;
-            if (donneesGPX[index]) {
-                distanceCyclisteActuelle = donneesGPX[index].distance;
-            }
+            distanceCyclisteActuelle = donneesGPX[index].distance;
             mettreAJourTraceParcourue();
             if (graphiqueAltitude) graphiqueAltitude.update();
-            if (marqueurPositionPointer) map.removeLayer(marqueurPositionPointer);
-            
-            const isDark = document.body.getAttribute('data-theme') === 'dark';
-            const couleurPointeur = isDark ? '#10ac84' : '#e74c3c';
+            if (marqueurPositionPointer) {
+                map.removeLayer(marqueurPositionPointer);
+                marqueurPositionPointer = null;
+            }
+
+            const couleurPointeur = '#e74c3c';
 
             marqueurPositionPointer = L.circleMarker([donneesGPX[index].lat, donneesGPX[index].lon], {
-                radius: 7, fillColor: couleurPointeur, color: "#ffffff", weight: 2.5, fillOpacity: 1, zIndexOffset: 1000
+                radius: 8,
+                fillColor: couleurPointeur,
+                color: '#ffffff',
+                weight: 2.5,
+                fillOpacity: 1,
+                zIndexOffset: 1000
             }).addTo(map);
+            marqueurPositionPointer.bringToFront();
 
-            if (recentrerCarte) map.panTo([donneesGPX[index].lat, donneesGPX[index].lon]);
+            if (recentrerCarte) {
+                const targetLatLng = [donneesGPX[index].lat, donneesGPX[index].lon];
+                if (typeof zoomCible === 'number') {
+                    const niveauZoom = Math.max(map.getZoom(), zoomCible);
+                    map.flyTo(targetLatLng, niveauZoom, { duration: 0.45 });
+                } else {
+                    map.panTo(targetLatLng);
+                }
+            }
         }
 
         async function rechercherColIGN(lat, lon) {
@@ -1813,10 +1831,15 @@
                 if (indexPositionCycliste !== null && indexPositionCycliste >= 0) {
                     const ctx = chart.ctx, point = chart.getDatasetMeta(0).data[indexPositionCycliste];
                     if(point) { 
-                        const isDark = document.body.getAttribute('data-theme') === 'dark';
-                        ctx.save(); ctx.beginPath(); ctx.arc(point.x, point.y, 6.5, 0, 2 * Math.PI); 
-                        ctx.fillStyle = isDark ? '#10ac84' : '#e74c3c'; 
-                        ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.restore(); 
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.arc(point.x, point.y, 6.5, 0, 2 * Math.PI);
+                        ctx.fillStyle = '#e74c3c';
+                        ctx.fill();
+                        ctx.lineWidth = 2;
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.stroke();
+                        ctx.restore();
                     }
                 }
             }
@@ -1865,8 +1888,20 @@
                 },
                 options: { 
                     responsive: true, maintainAspectRatio: false, 
-                    onClick: (event, activeElements) => {
-                        if (activeElements.length > 0) { mettreAJourPointeur(activeElements[0].index, true); }
+                    onClick: (event, activeElements, chartInstance) => {
+                        let idx = null;
+                        if (activeElements && activeElements.length > 0) {
+                            idx = activeElements[0].index;
+                        } else if (chartInstance && chartInstance.scales && chartInstance.scales.x && donneesGPX.length > 0) {
+                            const xPos = event.x;
+                            const valLabel = chartInstance.scales.x.getValueForPixel(xPos);
+                            if (typeof valLabel === 'number' && !Number.isNaN(valLabel)) {
+                                idx = Math.max(0, Math.min(donneesGPX.length - 1, Math.round(valLabel)));
+                            }
+                        }
+                        if (idx !== null && idx >= 0 && idx < donneesGPX.length) {
+                            mettreAJourPointeur(idx, true, 15);
+                        }
                     },
                     plugins: { 
                         legend: { display: false }, 
