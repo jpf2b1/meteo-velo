@@ -541,7 +541,7 @@
                 const recalageTsPrecedent = timestampRecalageGPS;
                 const recalageKmPrecedent = distanceRecalageGPS;
 
-                traiterGPX(gpxHistorique);
+                await traiterGPX(gpxHistorique);
                 timestampRecalageGPS = recalageTsPrecedent;
                 distanceRecalageGPS = recalageKmPrecedent;
 
@@ -595,7 +595,7 @@
             const gpxHistorique = await chargerDernierGPX();
             if (gpxHistorique) {
                 trackEvent('charger_historique_gpx', { mode: modeActuel });
-                traiterGPX(gpxHistorique);
+                await traiterGPX(gpxHistorique);
                 actualiserPositionGPSParcours(false, false);
             }
             this.innerHTML = "🔄 Historique";
@@ -609,7 +609,7 @@
                 const xmlString = evt.target.result;
                 await sauvegarderGPXLocal(xmlString); 
                 document.getElementById('btn-reload').style.display = 'flex';
-                traiterGPX(xmlString); 
+                await traiterGPX(xmlString); 
             };
             reader.readAsText(file);
         });
@@ -853,6 +853,95 @@
             marqueursExtremites.push(mArrivee);
 
             rafraichirChevronsEcran();
+        }
+
+        // ------------- ENRICHISSEMENT ALTITUDE (OPEN-METEO ELEVATION) -------------
+        async function recupererAltitudesOpenMeteo(latlngs) {
+            const maxRequetesPoints = 600;
+            const pasEchantillon = Math.max(1, Math.ceil(latlngs.length / maxRequetesPoints));
+            const indicesEchantillon = [];
+            for (let i = 0; i < latlngs.length; i += pasEchantillon) {
+                indicesEchantillon.push(i);
+            }
+            if (indicesEchantillon[indicesEchantillon.length - 1] !== latlngs.length - 1) {
+                indicesEchantillon.push(latlngs.length - 1);
+            }
+
+            const valeursEchantillon = new Array(indicesEchantillon.length).fill(0);
+            const tailleLot = 100;
+
+            for (let debut = 0; debut < indicesEchantillon.length; debut += tailleLot) {
+                const fin = Math.min(indicesEchantillon.length, debut + tailleLot);
+                const lats = [];
+                const lons = [];
+
+                for (let k = debut; k < fin; k++) {
+                    const pt = latlngs[indicesEchantillon[k]];
+                    lats.push(pt[0].toFixed(6));
+                    lons.push(pt[1].toFixed(6));
+                }
+
+                const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats.join(',')}&longitude=${lons.join(',')}`;
+                const resp = await fetch(url);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const data = await resp.json();
+                if (!Array.isArray(data.elevation) || data.elevation.length !== (fin - debut)) {
+                    throw new Error('Réponse élévation incomplète');
+                }
+
+                for (let k = debut; k < fin; k++) {
+                    const val = Number(data.elevation[k - debut]);
+                    valeursEchantillon[k] = Number.isFinite(val) ? val : 0;
+                }
+            }
+
+            const altitudesCompletes = new Array(latlngs.length).fill(0);
+            for (let s = 0; s < indicesEchantillon.length - 1; s++) {
+                const idxA = indicesEchantillon[s];
+                const idxB = indicesEchantillon[s + 1];
+                const altA = valeursEchantillon[s];
+                const altB = valeursEchantillon[s + 1];
+                const span = Math.max(1, idxB - idxA);
+
+                for (let i = idxA; i <= idxB; i++) {
+                    const t = (i - idxA) / span;
+                    altitudesCompletes[i] = altA + (altB - altA) * t;
+                }
+            }
+            return altitudesCompletes;
+        }
+
+        function extrairePointsGPX(xmlDoc) {
+            const byTag = (tag) => Array.from(xmlDoc.getElementsByTagName(tag));
+            let pts = byTag('trkpt');
+            if (pts.length === 0 && typeof xmlDoc.getElementsByTagNameNS === 'function') {
+                pts = Array.from(xmlDoc.getElementsByTagNameNS('*', 'trkpt'));
+            }
+            if (pts.length === 0) {
+                pts = byTag('rtept');
+                if (pts.length === 0 && typeof xmlDoc.getElementsByTagNameNS === 'function') {
+                    pts = Array.from(xmlDoc.getElementsByTagNameNS('*', 'rtept'));
+                }
+            }
+            return pts;
+        }
+
+        function extraireWaypointsGPX(xmlDoc) {
+            let wpts = Array.from(xmlDoc.getElementsByTagName('wpt'));
+            if (wpts.length === 0 && typeof xmlDoc.getElementsByTagNameNS === 'function') {
+                wpts = Array.from(xmlDoc.getElementsByTagNameNS('*', 'wpt'));
+            }
+            return wpts;
+        }
+
+        function lireElevationPoint(pt) {
+            let eleNode = pt.getElementsByTagName('ele')[0];
+            if (!eleNode && typeof pt.getElementsByTagNameNS === 'function') {
+                eleNode = pt.getElementsByTagNameNS('*', 'ele')[0];
+            }
+            if (!eleNode || !eleNode.textContent) return NaN;
+            const val = parseFloat(eleNode.textContent.trim());
+            return Number.isFinite(val) ? val : NaN;
         }
 
         // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
@@ -1607,28 +1696,29 @@
         }
 
         // ---------- FONCTION PRINCIPALE DE LECTURE DU GPX ----------
-        function traiterGPX(xmlTexte) {
+        async function traiterGPX(xmlTexte) {
             sessionChargementId++;
             const currentSession = sessionChargementId;
             sunsetUnixTrail = null;
             reinitialiserRecalageGPS();
             
             const xmlDoc = new DOMParser().parseFromString(xmlTexte, "text/xml");
-            const trackPoints = xmlDoc.getElementsByTagName("trkpt");
-            const waypointsNodes = xmlDoc.getElementsByTagName("wpt");
+            const trackPoints = extrairePointsGPX(xmlDoc);
+            const waypointsNodes = extraireWaypointsGPX(xmlDoc);
             
             let listeWaypoints = [];
             for (let i = 0; i < waypointsNodes.length; i++) {
                 let wLat = parseFloat(waypointsNodes[i].getAttribute("lat"));
                 let wLon = parseFloat(waypointsNodes[i].getAttribute("lon"));
                 let nameNode = waypointsNodes[i].getElementsByTagName("name")[0];
-                if (nameNode) {
+                if (Number.isFinite(wLat) && Number.isFinite(wLon) && nameNode) {
                     listeWaypoints.push({ lat: wLat, lon: wLon, name: nameNode.textContent });
                 }
             }
             
             let latlngs = [], labelsDistance = [], dataAltitude = [], rawDistances = [], distancesSegBrutes = [], pentesBrutes = [];
             let distanceTotale = 0, denivelePositif = 0, derniereLat = null, derniereLon = null, derniereEle = null;
+            let aAuMoinsUneEle = false;
             pointsMeteoParcours = []; donneesGPX = [];
             
             indexPositionCycliste = null;
@@ -1641,8 +1731,12 @@
             for (let i = 0; i < trackPoints.length; i++) {
                 const lat = parseFloat(trackPoints[i].getAttribute("lat"));
                 const lon = parseFloat(trackPoints[i].getAttribute("lon"));
-                const eleNode = trackPoints[i].getElementsByTagName("ele")[0];
-                const ele = eleNode ? parseFloat(eleNode.textContent) : 0; 
+                if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+
+                const eleParse = lireElevationPoint(trackPoints[i]);
+                const eleValide = Number.isFinite(eleParse);
+                if (eleValide) aAuMoinsUneEle = true;
+                const ele = eleValide ? eleParse : 0; 
                 latlngs.push([lat, lon]);
 
                 if (derniereLat !== null) {
@@ -1654,6 +1748,8 @@
                     distancesSegBrutes.push(dist);
                     const distMetres = dist * 1000;
                     pentesBrutes.push(distMetres > 1 ? (diffEle / distMetres) * 100 : 0);
+                } else {
+                    pentesBrutes.push(0);
                 }
                 
                 donneesGPX.push({ lat: lat, lon: lon, distance: distanceTotale });
@@ -1663,7 +1759,27 @@
                 derniereLat = lat; derniereLon = lon; derniereEle = ele;
             }
 
-            const pentesLisseesBrutes = lisserPentesSegments(pentesBrutes, 2);
+            if (!aAuMoinsUneEle && latlngs.length > 0) {
+                try {
+                    const altitudesReconstituees = await recupererAltitudesOpenMeteo(latlngs);
+                    if (currentSession !== sessionChargementId) return;
+
+                    dataAltitude = altitudesReconstituees;
+                    denivelePositif = 0;
+                    pentesBrutes = [0];
+
+                    for (let i = 1; i < latlngs.length; i++) {
+                        const distMetres = (rawDistances[i] - rawDistances[i - 1]) * 1000;
+                        const diffEle = dataAltitude[i] - dataAltitude[i - 1];
+                        if (diffEle >= 2) denivelePositif += diffEle;
+                        pentesBrutes.push(distMetres > 1 ? (diffEle / distMetres) * 100 : 0);
+                    }
+                } catch (e) {
+                    console.warn('Récupération altitude Open-Meteo impossible, conservation à 0 m :', e);
+                }
+            }
+
+            const pentesLisseesBrutes = lisserPentesSegments(pentesBrutes.slice(1), 2);
             let cumulGapBrut = 0;
             const cumulGapBrutParPoint = [0];
             for (let i = 0; i < distancesSegBrutes.length; i++) {
