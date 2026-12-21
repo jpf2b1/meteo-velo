@@ -202,7 +202,26 @@
         .input-vitesse { width: 48px; font-size: 12px; }
         .input-date { font-size: 12px; max-width: 148px; }
         
-        .chart-container { position: relative; height: 165px; width: 100%; margin-top: 4px; cursor: crosshair; }
+        .chart-container { position: relative; height: 165px; width: 100%; margin-top: 4px; cursor: crosshair; touch-action: none; }
+        #scrub-hud {
+            display: none;
+            position: absolute;
+            top: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            background: var(--widget-bg);
+            border: 1px solid var(--border-panel);
+            color: var(--text-primary);
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+            pointer-events: none;
+            box-shadow: 0 2px 8px var(--shadow);
+            backdrop-filter: blur(6px);
+        }
         .legende-pente { display: none; text-align: center; font-size: 11px; margin-top: 6px; font-weight: bold; color: var(--text-pente-legende); }
         
         .btn-reset, .btn-toggle { 
@@ -400,7 +419,10 @@
             </div>
             
             <div id="liste-montees"></div>
-            <div class="chart-container"><canvas id="elevationChart"></canvas></div>
+            <div class="chart-container">
+                <div id="scrub-hud"></div>
+                <canvas id="elevationChart"></canvas>
+            </div>
             
             <div class="legende-pente" id="legende-couleurs">
                 <span style="color:#3498db">■</span> Descente 
@@ -438,6 +460,11 @@
         let repriseEnCours = false;
         let timestampRecalageGPS = null;
         let distanceRecalageGPS = null;
+        let scrubActif = false;
+        let scrubPointerId = null;
+        let scrubRafId = null;
+        let scrubIndexEnAttente = null;
+        let dernierPalierHaptique = null;
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -943,6 +970,130 @@
             const val = parseFloat(eleNode.textContent.trim());
             return Number.isFinite(val) ? val : NaN;
         }
+
+        // ------------- GLISSER-COLORER SUR LE PROFIL D'ALTITUDE -------------
+        function mettreAJourBulleScrub(index) {
+            const hud = document.getElementById('scrub-hud');
+            if (!hud || !donneesGPX[index] || !graphiqueAltitude) return;
+
+            const pt = donneesGPX[index];
+            const alts = graphiqueAltitude.data.datasets[0]?.data || [];
+            const alt = Number.isFinite(alts[index]) ? Math.round(alts[index]) : 0;
+
+            let penteTxt = '0.0%';
+            if (index > 0 && donneesGPX[index - 1] && Number.isFinite(alts[index - 1])) {
+                const distM = (pt.distance - donneesGPX[index - 1].distance) * 1000;
+                if (distM > 1) {
+                    const pente = ((alt - alts[index - 1]) / distM) * 100;
+                    penteTxt = `${pente >= 0 ? '+' : ''}${pente.toFixed(1)}%`;
+                }
+            }
+
+            const estTrail = modeActuel === 'trail';
+            const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25.4;
+            const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
+            const hSec = calculerHeureArriveePoint(pt.distance, estTrail, vitMoy, tempsDepartSec);
+            const hTxt = Number.isFinite(hSec)
+                ? new Date(hSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                : '--:--';
+
+            hud.textContent = `Km ${pt.distance.toFixed(1)} • ${alt} m • ${penteTxt} • 🕒 ${hTxt}`;
+            hud.style.display = 'block';
+
+            const palierKm = Math.floor(pt.distance / 5);
+            if (palierKm !== dernierPalierHaptique) {
+                dernierPalierHaptique = palierKm;
+                if (navigator.vibrate) navigator.vibrate(8);
+            }
+        }
+
+        function masquerBulleScrub() {
+            const hud = document.getElementById('scrub-hud');
+            if (hud) hud.style.display = 'none';
+            dernierPalierHaptique = null;
+        }
+
+        function definirPanGraphique(actif) {
+            if (!graphiqueAltitude?.options?.plugins?.zoom?.pan) return;
+            graphiqueAltitude.options.plugins.zoom.pan.enabled = actif;
+        }
+
+        function obtenirIndexDepuisClientX(clientX) {
+            const canvas = document.getElementById('elevationChart');
+            if (!canvas || !graphiqueAltitude?.scales?.x || !donneesGPX.length) return null;
+            const rect = canvas.getBoundingClientRect();
+            const xPixel = clientX - rect.left;
+            const val = graphiqueAltitude.scales.x.getValueForPixel(xPixel);
+            if (typeof val !== 'number' || Number.isNaN(val)) return null;
+            return Math.max(0, Math.min(donneesGPX.length - 1, Math.round(val)));
+        }
+
+        function planifierMiseAJourScrub(index) {
+            scrubIndexEnAttente = index;
+            if (scrubRafId !== null) return;
+            scrubRafId = requestAnimationFrame(() => {
+                scrubRafId = null;
+                if (scrubIndexEnAttente === null) return;
+                const idx = scrubIndexEnAttente;
+                mettreAJourPointeur(idx, false);
+                mettreAJourBulleScrub(idx);
+            });
+        }
+
+        function initialiserScrubProfil() {
+            const canvas = document.getElementById('elevationChart');
+            if (!canvas) return;
+
+            canvas.addEventListener('pointerdown', (e) => {
+                if (!donneesGPX.length || !graphiqueAltitude) return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                scrubActif = true;
+                scrubPointerId = e.pointerId;
+                definirPanGraphique(false);
+                try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+                const idx = obtenirIndexDepuisClientX(e.clientX);
+                if (idx !== null) {
+                    planifierMiseAJourScrub(idx);
+                }
+            });
+
+            canvas.addEventListener('pointermove', (e) => {
+                if (!scrubActif || e.pointerId !== scrubPointerId) return;
+                const idx = obtenirIndexDepuisClientX(e.clientX);
+                if (idx !== null) {
+                    planifierMiseAJourScrub(idx);
+                }
+            });
+
+            const terminerScrub = (e) => {
+                if (!scrubActif || (e && e.pointerId !== scrubPointerId)) return;
+                scrubActif = false;
+                scrubPointerId = null;
+                definirPanGraphique(true);
+                if (e) {
+                    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+                }
+
+                if (indexPositionCycliste !== null && donneesGPX[indexPositionCycliste]) {
+                    map.panTo([donneesGPX[indexPositionCycliste].lat, donneesGPX[indexPositionCycliste].lon]);
+                    if (pointsMeteoParcours.length > 0) {
+                        ajouterVentSurParcours(pointsMeteoParcours);
+                    }
+                }
+                setTimeout(masquerBulleScrub, 900);
+            };
+
+            canvas.addEventListener('pointerup', terminerScrub);
+            canvas.addEventListener('pointercancel', terminerScrub);
+            canvas.addEventListener('dblclick', () => {
+                if (graphiqueAltitude) {
+                    graphiqueAltitude.resetZoom();
+                    document.getElementById('btn-reset-zoom').style.display = 'none';
+                }
+            });
+        }
+        initialiserScrubProfil();
 
         // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
         function formaterTA(minutes) {
@@ -1701,6 +1852,7 @@
             const currentSession = sessionChargementId;
             sunsetUnixTrail = null;
             reinitialiserRecalageGPS();
+            masquerBulleScrub();
             
             const xmlDoc = new DOMParser().parseFromString(xmlTexte, "text/xml");
             const trackPoints = extrairePointsGPX(xmlDoc);
@@ -2099,6 +2251,8 @@
                         }
                         if (idx !== null && idx >= 0 && idx < donneesGPX.length) {
                             mettreAJourPointeur(idx, true, 15);
+                            mettreAJourBulleScrub(idx);
+                            setTimeout(masquerBulleScrub, 1200);
                         }
                     },
                     plugins: { 
