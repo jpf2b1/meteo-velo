@@ -511,6 +511,7 @@
         let modeActuel = 'velo';
         let modeSelectionProfil = 'cumul';
         let indexDebutTroncon = null;
+        let plageTronconGraphique = null;
         let sunsetUnixTrail = null;
         let derniereTraceContexte = null;
         let distanceTotaleGPX = 0;
@@ -786,12 +787,25 @@
             }
         }
 
+        function formaterHeureArriveePoint(kmCible) {
+            const estTrail = modeActuel === 'trail';
+            const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25.4;
+            const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
+            const hSec = calculerHeureArriveePoint(kmCible, estTrail, vitMoy, tempsDepartSec);
+            if (!Number.isFinite(hSec)) return '--:--';
+            return new Date(hSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        }
+
         function effacerTroncon() {
             indexDebutTroncon = null;
+            plageTronconGraphique = null;
             retirerMarqueursTroncon();
             if (traceTronconLayer) {
                 map.removeLayer(traceTronconLayer);
                 traceTronconLayer = null;
+            }
+            if (graphiqueAltitude) {
+                graphiqueAltitude.update();
             }
             const banner = document.getElementById('troncon-info-banner');
             const texte = document.getElementById('troncon-info-texte');
@@ -821,7 +835,8 @@
             }
 
             const penteMoy = distKm > 0.01 ? (dPlus / (distKm * 1000)) * 100 : 0;
-            return { debut, fin, distKm, dPlus: Math.round(dPlus), penteMoy };
+            const heureArriveeB = formaterHeureArriveePoint(donneesGPX[fin].distance);
+            return { debut, fin, distKm, dPlus: Math.round(dPlus), penteMoy, heureArriveeB };
         }
 
         function mettreAJourTraceTroncon() {
@@ -836,16 +851,22 @@
             if (!banner || !texte) return;
 
             if (modeSelectionProfil !== 'troncon') {
+                plageTronconGraphique = null;
                 banner.style.display = 'none';
+                if (graphiqueAltitude) graphiqueAltitude.update();
                 return;
             }
 
             banner.style.display = 'flex';
             const stats = calculerStatsTroncon(indexDebutTroncon, indexPositionCycliste);
             if (!stats) {
+                plageTronconGraphique = null;
                 texte.textContent = 'Tronçon A→B : glissez sur le profil pour mesurer.';
+                if (graphiqueAltitude) graphiqueAltitude.update();
                 return;
             }
+
+            plageTronconGraphique = { debut: stats.debut, fin: stats.fin };
 
             const ptsTroncon = [];
             for (let i = stats.debut; i <= stats.fin; i++) {
@@ -884,14 +905,21 @@
                         iconSize: [24, 24],
                         iconAnchor: [12, 12]
                     }),
-                    interactive: false,
+                    interactive: true,
                     zIndexOffset: 965
                 }).addTo(map);
+                marqueurTronconB.bindPopup(
+                    `<div style="text-align:center; font-family:sans-serif; font-size:12px;"><b>Point B</b> • Km ${ptB.distance.toFixed(1)}<br>Arrivée estimée : <b>🕒 ${stats.heureArriveeB}</b></div>`
+                );
             }
 
             const kmA = donneesGPX[stats.debut].distance.toFixed(1);
             const kmB = donneesGPX[stats.fin].distance.toFixed(1);
-            texte.textContent = `A→B (Km ${kmA}→${kmB}) : ${stats.distKm.toFixed(1)} km • +${stats.dPlus} m D+ • Moy. ${stats.penteMoy.toFixed(1)}%`;
+            texte.textContent = `A→B (Km ${kmA}→${kmB}) : ${stats.distKm.toFixed(1)} km • +${stats.dPlus} m D+ • Moy. ${stats.penteMoy.toFixed(1)}% • 🕒 B ${stats.heureArriveeB}`;
+
+            if (graphiqueAltitude) {
+                graphiqueAltitude.update();
+            }
         }
 
         function definirModeSelectionProfil(nouveauMode) {
@@ -911,13 +939,7 @@
         document.getElementById('btn-sel-cumul').addEventListener('click', () => definirModeSelectionProfil('cumul'));
         document.getElementById('btn-sel-troncon').addEventListener('click', () => definirModeSelectionProfil('troncon'));
         document.getElementById('btn-clear-troncon').addEventListener('click', () => {
-            indexDebutTroncon = null;
-            retirerMarqueursTroncon();
-            if (traceTronconLayer) {
-                map.removeLayer(traceTronconLayer);
-                traceTronconLayer = null;
-            }
-            document.getElementById('troncon-info-texte').textContent = 'Tronçon A→B : glissez sur le profil pour mesurer.';
+            effacerTroncon();
         });
 
         // ------------- START / FINISH (DAMIER) ET FLÈCHES ADAPTATIVES -------------
@@ -1196,20 +1218,13 @@
             if (modeSelectionProfil === 'troncon' && indexDebutTroncon !== null) {
                 const stats = calculerStatsTroncon(indexDebutTroncon, index);
                 if (stats) {
-                    hud.textContent = `A→B ${stats.distKm.toFixed(1)} km • +${stats.dPlus} m • ${stats.penteMoy.toFixed(1)}%`;
+                    hud.textContent = `A→B ${stats.distKm.toFixed(1)} km • +${stats.dPlus} m • ${stats.penteMoy.toFixed(1)}% • 🕒 B ${stats.heureArriveeB}`;
                     hud.style.display = 'block';
                     return;
                 }
             }
 
-            const estTrail = modeActuel === 'trail';
-            const vitMoy = parseFloat(document.getElementById('vitesse-moyenne').value) || 25.4;
-            const tempsDepartSec = Math.floor(new Date(document.getElementById('date-depart').value).getTime() / 1000);
-            const hSec = calculerHeureArriveePoint(pt.distance, estTrail, vitMoy, tempsDepartSec);
-            const hTxt = Number.isFinite(hSec)
-                ? new Date(hSec * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-                : '--:--';
-
+            const hTxt = formaterHeureArriveePoint(pt.distance);
             hud.textContent = `Km ${pt.distance.toFixed(1)} • ${alt} m • ${penteTxt} • 🕒 ${hTxt}`;
             hud.style.display = 'block';
 
@@ -1726,6 +1741,9 @@
             modeActuel = nouveauMode;
             trackEvent('changer_mode', { mode: modeActuel });
             mettreAJourAffichageMode();
+            if (modeSelectionProfil === 'troncon') {
+                mettreAJourTraceTroncon();
+            }
             if (modeActuel === 'trail') {
                 recupererCoucherSoleilTrailSiBesoin();
             }
@@ -1740,6 +1758,9 @@
 
         document.getElementById('allure-trail').addEventListener('change', function() {
             mettreAJourAffichageMode();
+            if (modeSelectionProfil === 'troncon') {
+                mettreAJourTraceTroncon();
+            }
             if (modeActuel === 'trail' && pointsMeteoParcours.length > 0) {
                 ajouterVentSurParcours(pointsMeteoParcours);
             }
@@ -2298,11 +2319,13 @@
         document.getElementById('fermer-meteo').addEventListener('click', function() { document.getElementById('meteo-widget').style.display = 'none'; });
         document.getElementById('vitesse-moyenne').addEventListener('change', () => {
             mettreAJourAffichageMode();
+            if (modeSelectionProfil === 'troncon') mettreAJourTraceTroncon();
             if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
         });
         document.getElementById('date-depart').addEventListener('change', () => {
             reinitialiserRecalageGPS();
             mettreAJourAffichageMode();
+            if (modeSelectionProfil === 'troncon') mettreAJourTraceTroncon();
             if (pointsMeteoParcours.length > 0) ajouterVentSurParcours(pointsMeteoParcours);
         });
 
@@ -2418,6 +2441,87 @@
             }
         };
 
+        const pluginTronconGraphique = {
+            id: 'surbrillanceTroncon',
+            beforeDatasetsDraw: (chart) => {
+                if (modeSelectionProfil !== 'troncon' || !plageTronconGraphique) return;
+                const meta = chart.getDatasetMeta(0);
+                const area = chart.chartArea;
+                if (!meta?.data?.length || !area) return;
+
+                const ptA = meta.data[plageTronconGraphique.debut];
+                const ptB = meta.data[plageTronconGraphique.fin];
+                if (!ptA || !ptB) return;
+
+                const xMin = Math.max(area.left, Math.min(ptA.x, ptB.x));
+                const xMax = Math.min(area.right, Math.max(ptA.x, ptB.x));
+                if (xMax <= xMin) return;
+
+                const isDark = document.body.getAttribute('data-theme') === 'dark';
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.fillStyle = isDark ? 'rgba(167, 139, 250, 0.22)' : 'rgba(124, 58, 237, 0.16)';
+                ctx.fillRect(xMin, area.top, xMax - xMin, area.bottom - area.top);
+
+                ctx.strokeStyle = isDark ? '#a78bfa' : '#7c3aed';
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(xMin, area.top);
+                ctx.lineTo(xMin, area.bottom);
+                ctx.moveTo(xMax, area.top);
+                ctx.lineTo(xMax, area.bottom);
+                ctx.stroke();
+                ctx.restore();
+            },
+            afterDatasetsDraw: (chart) => {
+                if (modeSelectionProfil !== 'troncon' || !plageTronconGraphique) return;
+                const meta = chart.getDatasetMeta(0);
+                const area = chart.chartArea;
+                if (!meta?.data?.length || !area) return;
+
+                const ptA = meta.data[plageTronconGraphique.debut];
+                const ptB = meta.data[plageTronconGraphique.fin];
+                if (!ptA || !ptB) return;
+
+                const isDark = document.body.getAttribute('data-theme') === 'dark';
+                const couleur = isDark ? '#a78bfa' : '#7c3aed';
+                const ctx = chart.ctx;
+
+                ctx.save();
+                ctx.strokeStyle = couleur;
+                ctx.lineWidth = 4.5;
+                ctx.beginPath();
+                for (let i = plageTronconGraphique.debut; i <= plageTronconGraphique.fin; i++) {
+                    const p = meta.data[i];
+                    if (!p) continue;
+                    if (i === plageTronconGraphique.debut) ctx.moveTo(p.x, p.y);
+                    else ctx.lineTo(p.x, p.y);
+                }
+                ctx.stroke();
+
+                const dessinerPastille = (pt, lettre) => {
+                    ctx.beginPath();
+                    ctx.arc(pt.x, Math.max(area.top + 10, pt.y), 9, 0, 2 * Math.PI);
+                    ctx.fillStyle = couleur;
+                    ctx.fill();
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 10px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(lettre, pt.x, Math.max(area.top + 10, pt.y));
+                };
+
+                dessinerPastille(ptA, 'A');
+                dessinerPastille(ptB, 'B');
+                ctx.restore();
+            }
+        };
+
         function genererGraphique(labels, data, rawDistances) {
             if (graphiqueAltitude) graphiqueAltitude.destroy(); 
             
@@ -2498,7 +2602,7 @@
                         y: { title: { display: true, text: 'Mètres', color: colorGrilleText }, ticks: { color: colorGrilleText }, grid: { color: colorLigneGrille } } 
                     } 
                 },
-                plugins: [pluginCycliste]
+                plugins: [pluginTronconGraphique, pluginCycliste]
             });
         }
 
