@@ -783,7 +783,7 @@
                 req.onerror = () => reject(req.error);
             });
 
-            await rafraichirUI Bibliotheque();
+            await rafraichirUIBibliotheque();
             return record;
         }
 
@@ -795,7 +795,7 @@
                 tx.oncomplete = () => resolve();
                 tx.onerror = () => resolve();
             });
-            await rafraichirUI Bibliotheque();
+            await rafraichirUIBibliotheque();
         }
 
         function exporterGPXUnitaire(item) {
@@ -1844,14 +1844,6 @@
             }
             const idx = trouverIndexPointPlusProcheDistance(kmCible);
             return statsTrailCourantes.cumulMinutesParPoint[idx] ?? 0;
-        }
-
-        function estimerGapKmPourDistance(kmCible) {
-            if (!donneesGPX.length || !statsTrailCourantes.cumulGapKmParPoint.length) {
-                return kmCible;
-            }
-            const idx = trouverIndexPointPlusProcheDistance(kmCible);
-            return statsTrailCourantes.cumulGapKmParPoint[idx] ?? kmCible;
         }
 
         function calculerHeureArriveePoint(ptKm, estTrail, vitMoy, tempsDepart) {
