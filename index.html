@@ -143,6 +143,127 @@
         }
         .btn-theme-toggle:active { transform: scale(0.9); }
 
+        /* ------------- BIBLIOTHÈQUE GPX LOCALE (TIROIR) ------------- */
+        #library-drawer {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            background: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(4px);
+            justify-content: center;
+            align-items: flex-end;
+        }
+        #library-drawer.open { display: flex; }
+        .library-sheet {
+            width: 100%;
+            max-width: 540px;
+            max-height: 85vh;
+            background: var(--bg-panel);
+            color: var(--text-primary);
+            border-top-left-radius: 18px;
+            border-top-right-radius: 18px;
+            border: 1px solid var(--border-panel);
+            box-shadow: 0 -8px 30px var(--shadow);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .library-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 14px;
+            background: var(--bg-header);
+            border-bottom: 1px solid var(--shadow);
+            font-weight: 800;
+            font-size: 15px;
+        }
+        .library-quota-box {
+            padding: 10px 14px;
+            background: var(--card-bg);
+            border-bottom: 1px solid var(--widget-border);
+            font-size: 12px;
+        }
+        .quota-bar-track {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(127, 140, 141, 0.25);
+            overflow: hidden;
+            margin-top: 6px;
+        }
+        .quota-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--border-panel);
+            transition: width 0.25s ease;
+        }
+        .library-toolbar {
+            display: flex;
+            gap: 8px;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--widget-border);
+        }
+        .library-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px 14px 16px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .library-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: var(--card-bg);
+            border: 1px solid var(--widget-border);
+            border-left: 4px solid var(--border-panel);
+        }
+        .library-item-title {
+            font-weight: 700;
+            font-size: 13px;
+            margin-bottom: 3px;
+            word-break: break-word;
+        }
+        .library-item-meta {
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+        .library-actions {
+            display: flex;
+            gap: 5px;
+            flex-shrink: 0;
+        }
+        .lib-btn {
+            border: 1px solid var(--border-panel);
+            background: var(--bg-panel);
+            color: var(--text-primary);
+            border-radius: 7px;
+            padding: 6px 8px;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .lib-btn.primary {
+            background: var(--border-panel);
+            color: #ffffff;
+        }
+        .lib-btn.danger {
+            border-color: #e74c3c;
+            color: #e74c3c;
+        }
+        .library-feedback {
+            padding: 0 14px;
+            font-size: 11px;
+            color: #e74c3c;
+            font-weight: 600;
+        }
+
         .stats-gpx { 
             display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; 
             font-weight: bold; color: var(--text-primary); margin-bottom: 6px; font-size: 12px; gap: 6px; 
@@ -413,6 +534,27 @@
 
     <button id="theme-toggle" class="btn-theme-toggle" title="Changer de thème">🌙</button>
 
+    <div id="library-drawer" aria-hidden="true">
+        <div class="library-sheet" role="dialog" aria-label="Bibliothèque GPX locale">
+            <div class="library-header">
+                <span>📚 Mes GPX Perso</span>
+                <button type="button" id="btn-close-library" class="lib-btn">✕</button>
+            </div>
+            <div class="library-quota-box">
+                <div id="library-quota-text">Stockage : 0,0 Mo / 25 Mo • 0 / 30 traces</div>
+                <div class="quota-bar-track">
+                    <div id="library-quota-bar" class="quota-bar-fill"></div>
+                </div>
+            </div>
+            <div class="library-toolbar">
+                <button type="button" id="btn-reload-last-gpx" class="lib-btn primary">🔄 Dernière trace</button>
+                <label class="lib-btn" style="cursor:pointer;">➕ Ajouter un .gpx<input type="file" id="gpx-library-input" accept=".gpx" style="display:none;"></label>
+            </div>
+            <div id="library-feedback" class="library-feedback"></div>
+            <div id="library-list" class="library-list"></div>
+        </div>
+    </div>
+
     <div class="meteo-carte" id="meteo-widget" style="display: none;">
         <button class="btn-fermer-meteo" id="fermer-meteo">❌</button>
         <div style="display: flex; justify-content: center; align-items: center; gap: 10px;">
@@ -523,6 +665,7 @@
         let scrubRafId = null;
         let scrubIndexEnAttente = null;
         let dernierPalierHaptique = null;
+        let nomFichierCourant = 'trace.gpx';
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -533,13 +676,210 @@
             cumulGapKmParPoint: []
         };
 
-        // ------------- GESTION DE LA BASE DE DONNÉES LOCALE (IndexedDB) -------------
+        // ------------- GESTION DE LA BASE DE DONNÉES LOCALE (IndexedDB v2 + LRU) -------------
+        const GPX_LIMITS = {
+            maxItems: 30,
+            maxTotalBytes: 25 * 1024 * 1024, // 25 Mo
+            maxSingleFileBytes: 8 * 1024 * 1024 // 8 Mo max par trace
+        };
+
         const dbPromise = new Promise((resolve, reject) => {
-            const request = indexedDB.open('MeteoVeloDB', 1);
-            request.onupgradeneeded = (e) => { e.target.result.createObjectStore('gpxStore'); };
+            const request = indexedDB.open('MeteoVeloDB', 2);
+            request.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains('gpxStore')) {
+                    db.createObjectStore('gpxStore');
+                }
+                if (!db.objectStoreNames.contains('gpxLibrary')) {
+                    const store = db.createObjectStore('gpxLibrary', { keyPath: 'id' });
+                    store.createIndex('dernierAccesLe', 'dernierAccesLe', { unique: false });
+                }
+            };
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
+
+        function calculerTailleOctets(xmlString) {
+            return new Blob([xmlString]).size;
+        }
+
+        function formaterTaille(octets) {
+            if (octets >= 1024 * 1024) return `${(octets / (1024 * 1024)).toFixed(1)} Mo`;
+            return `${Math.max(1, Math.round(octets / 1024))} Ko`;
+        }
+
+        function genererIdGPX(xmlString, nom) {
+            let hash = 2166136261;
+            const src = `${nom}::${xmlString.length}::${xmlString.slice(0, 400)}::${xmlString.slice(-400)}`;
+            for (let i = 0; i < src.length; i++) {
+                hash ^= src.charCodeAt(i);
+                hash = Math.imul(hash, 16777619);
+            }
+            return `gpx_${(hash >>> 0).toString(16)}`;
+        }
+
+        async function listerBibliothequeGPX() {
+            try {
+                const db = await dbPromise;
+                return new Promise((resolve) => {
+                    const tx = db.transaction('gpxLibrary', 'readonly');
+                    const req = tx.objectStore('gpxLibrary').getAll();
+                    req.onsuccess = () => {
+                        const items = Array.isArray(req.result) ? req.result : [];
+                        items.sort((a, b) => (b.dernierAccesLe || 0) - (a.dernierAccesLe || 0));
+                        resolve(items);
+                    };
+                    req.onerror = () => resolve([]);
+                });
+            } catch (e) { return []; }
+        }
+
+        async function enregistrerGPXDansBibliotheque(xmlString, nomFichier = 'trace.gpx', meta = {}) {
+            const tailleOctets = calculerTailleOctets(xmlString);
+            if (tailleOctets > GPX_LIMITS.maxSingleFileBytes) {
+                throw new Error(`Fichier trop volumineux (${formaterTaille(tailleOctets)} > 8 Mo).`);
+            }
+
+            const id = genererIdGPX(xmlString, nomFichier);
+            const db = await dbPromise;
+            const existants = await listerBibliothequeGPX();
+            const sansDoublon = existants.filter(item => item.id !== id);
+
+            let totalOctets = sansDoublon.reduce((acc, item) => acc + (item.tailleOctets || 0), 0);
+            let listeLRU = [...sansDoublon].sort((a, b) => (a.dernierAccesLe || 0) - (b.dernierAccesLe || 0));
+
+            while (
+                listeLRU.length > 0 &&
+                (listeLRU.length + 1 > GPX_LIMITS.maxItems || totalOctets + tailleOctets > GPX_LIMITS.maxTotalBytes)
+            ) {
+                const plusAncien = listeLRU.shift();
+                totalOctets -= (plusAncien.tailleOctets || 0);
+                await new Promise((resolve) => {
+                    const tx = db.transaction('gpxLibrary', 'readwrite');
+                    tx.objectStore('gpxLibrary').delete(plusAncien.id);
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => resolve();
+                });
+            }
+
+            const record = {
+                id,
+                nom: nomFichier.replace(/\.gpx$/i, '') || 'Trace GPX',
+                nomFichier: nomFichier.toLowerCase().endsWith('.gpx') ? nomFichier : `${nomFichier}.gpx`,
+                source: meta.source || 'perso',
+                mode: meta.mode || modeActuel,
+                distanceKm: Number.isFinite(meta.distanceKm) ? meta.distanceKm : null,
+                deniveleM: Number.isFinite(meta.deniveleM) ? meta.deniveleM : null,
+                tailleOctets,
+                ajouteLe: Date.now(),
+                dernierAccesLe: Date.now(),
+                xml: xmlString
+            };
+
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('gpxLibrary', 'readwrite');
+                const req = tx.objectStore('gpxLibrary').put(record);
+                req.onsuccess = () => resolve();
+                req.onerror = () => reject(req.error);
+            });
+
+            await rafraichirUI Bibliotheque();
+            return record;
+        }
+
+        async function supprimerGPXBibliotheque(id) {
+            const db = await dbPromise;
+            await new Promise((resolve) => {
+                const tx = db.transaction('gpxLibrary', 'readwrite');
+                tx.objectStore('gpxLibrary').delete(id);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+            await rafraichirUI Bibliotheque();
+        }
+
+        function exporterGPXUnitaire(item) {
+            if (!item || !item.xml) return;
+            const blob = new Blob([item.xml], { type: 'application/gpx+xml;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = item.nomFichier || `${item.nom || 'trace'}.gpx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        async function rafraichirUIBibliotheque() {
+            const items = await listerBibliothequeGPX();
+            const totalOctets = items.reduce((acc, it) => acc + (it.tailleOctets || 0), 0);
+            const pct = Math.min(100, Math.round((totalOctets / GPX_LIMITS.maxTotalBytes) * 100));
+
+            const quotaText = document.getElementById('library-quota-text');
+            const quotaBar = document.getElementById('library-quota-bar');
+            if (quotaText) {
+                quotaText.textContent = `Stockage : ${formaterTaille(totalOctets)} / 25 Mo • ${items.length} / ${GPX_LIMITS.maxItems} traces (${pct}%)`;
+            }
+            if (quotaBar) {
+                quotaBar.style.width = `${pct}%`;
+                quotaBar.style.background = pct >= 90 ? '#e74c3c' : 'var(--border-panel)';
+            }
+
+            const listEl = document.getElementById('library-list');
+            if (!listEl) return;
+            listEl.innerHTML = '';
+
+            if (items.length === 0) {
+                listEl.innerHTML = `<div style="text-align:center; padding:18px; color:var(--text-secondary); font-size:12px;">Aucun GPX enregistré dans votre bibliothèque locale.</div>`;
+                return;
+            }
+
+            items.forEach((item) => {
+                const row = document.createElement('div');
+                row.className = 'library-item';
+                const distTxt = item.distanceKm != null ? `${item.distanceKm.toFixed(1)} km` : '';
+                const dPlusTxt = item.deniveleM != null ? ` • +${Math.round(item.deniveleM)} m` : '';
+                const metaTxt = `${distTxt}${dPlusTxt} • ${formaterTaille(item.tailleOctets || 0)}`;
+
+                row.innerHTML = `
+                    <div style="flex:1; min-width:0;">
+                        <div class="library-item-title">${item.nom}</div>
+                        <div class="library-item-meta">${metaTxt}</div>
+                    </div>
+                    <div class="library-actions">
+                        <button type="button" class="lib-btn primary btn-lib-load">Charger</button>
+                        <button type="button" class="lib-btn btn-lib-export" title="Exporter .gpx">⬇</button>
+                        <button type="button" class="lib-btn danger btn-lib-del" title="Supprimer">🗑</button>
+                    </div>
+                `;
+
+                row.querySelector('.btn-lib-load').addEventListener('click', async () => {
+                    nomFichierCourant = item.nomFichier || `${item.nom}.gpx`;
+                    await sauvegarderGPXLocal(item.xml);
+                    fermerBibliotheque();
+                    await traiterGPX(item.xml, { enregistrerBiblio: true, nomFichier: nomFichierCourant });
+                });
+
+                row.querySelector('.btn-lib-export').addEventListener('click', () => exporterGPXUnitaire(item));
+                row.querySelector('.btn-lib-del').addEventListener('click', () => supprimerGPXBibliotheque(item.id));
+
+                listEl.appendChild(row);
+            });
+        }
+
+        function ouvrirBibliotheque(messageErreur = '') {
+            const feedback = document.getElementById('library-feedback');
+            if (feedback) feedback.textContent = messageErreur;
+            document.getElementById('library-drawer').classList.add('open');
+            rafraichirUIBibliotheque();
+        }
+
+        function fermerBibliotheque() {
+            document.getElementById('library-drawer').classList.remove('open');
+            const feedback = document.getElementById('library-feedback');
+            if (feedback) feedback.textContent = '';
+        }
 
         async function sauvegarderGPXLocal(xmlString) {
             try {
@@ -626,7 +966,7 @@
                 const recalageTsPrecedent = timestampRecalageGPS;
                 const recalageKmPrecedent = distanceRecalageGPS;
 
-                await traiterGPX(gpxHistorique);
+                await traiterGPX(gpxHistorique, { enregistrerBiblio: false });
                 timestampRecalageGPS = recalageTsPrecedent;
                 distanceRecalageGPS = recalageKmPrecedent;
 
@@ -651,15 +991,18 @@
         window.addEventListener('load', async () => {
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
             
+            const itemsBiblio = await listerBibliothequeGPX();
             const gpxHistorique = await chargerDernierGPX();
-            if (gpxHistorique) {
+            if (gpxHistorique || itemsBiblio.length > 0) {
                 document.getElementById('btn-reload').style.display = 'flex';
                 
                 if (window.location.search.includes('shared=true')) {
                     window.history.replaceState({}, document.title, "./");
                     trackEvent('ouvrir_gpx_partage', { mode: modeActuel });
                 }
-                await reprendreDerniereTraceEtPosition();
+                if (gpxHistorique) {
+                    await reprendreDerniereTraceEtPosition();
+                }
             }
         });
 
@@ -675,28 +1018,59 @@
             }
         });
 
-        document.getElementById('btn-reload').addEventListener('click', async function() {
+        document.getElementById('btn-reload').addEventListener('click', function() {
+            trackEvent('ouvrir_bibliotheque_gpx', { mode: modeActuel });
+            ouvrirBibliotheque();
+        });
+
+        document.getElementById('btn-close-library').addEventListener('click', fermerBibliotheque);
+        document.getElementById('library-drawer').addEventListener('click', (e) => {
+            if (e.target.id === 'library-drawer') fermerBibliotheque();
+        });
+
+        document.getElementById('btn-reload-last-gpx').addEventListener('click', async function() {
             this.innerText = "⏳...";
             const gpxHistorique = await chargerDernierGPX();
             if (gpxHistorique) {
-                trackEvent('charger_historique_gpx', { mode: modeActuel });
-                await traiterGPX(gpxHistorique);
+                fermerBibliotheque();
+                await traiterGPX(gpxHistorique, { enregistrerBiblio: false });
                 actualiserPositionGPSParcours(false, false);
             }
-            this.innerHTML = "🔄 Historique";
+            this.innerHTML = "🔄 Dernière trace";
         });
 
-        document.getElementById('gpx-input').addEventListener('change', function(e) {
-            const file = e.target.files[0];
+        async function importerFichierGPXVersBiblio(file, ouvrirApres = true) {
             if (!file) return;
             const reader = new FileReader();
             reader.onload = async function(evt) {
                 const xmlString = evt.target.result;
-                await sauvegarderGPXLocal(xmlString); 
-                document.getElementById('btn-reload').style.display = 'flex';
-                await traiterGPX(xmlString); 
+                nomFichierCourant = file.name || 'trace.gpx';
+                try {
+                    await sauvegarderGPXLocal(xmlString);
+                    document.getElementById('btn-reload').style.display = 'flex';
+                    if (ouvrirApres) {
+                        fermerBibliotheque();
+                        await traiterGPX(xmlString, { enregistrerBiblio: true, nomFichier: nomFichierCourant });
+                    } else {
+                        await enregistrerGPXDansBibliotheque(xmlString, nomFichierCourant, { mode: modeActuel });
+                    }
+                } catch (err) {
+                    ouvrirBibliotheque(err.message || 'Impossible d’enregistrer le GPX.');
+                }
             };
             reader.readAsText(file);
+        }
+
+        document.getElementById('gpx-input').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            importerFichierGPXVersBiblio(file, true);
+            e.target.value = '';
+        });
+
+        document.getElementById('gpx-library-input').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            importerFichierGPXVersBiblio(file, false);
+            e.target.value = '';
         });
         // -----------------------------------------------------------------------------
 
@@ -2090,7 +2464,7 @@
         }
 
         // ---------- FONCTION PRINCIPALE DE LECTURE DU GPX ----------
-        async function traiterGPX(xmlTexte) {
+        async function traiterGPX(xmlTexte, optionsBiblio = {}) {
             sessionChargementId++;
             const currentSession = sessionChargementId;
             sunsetUnixTrail = null;
@@ -2190,6 +2564,21 @@
                     distance_km: Math.round(distanceTotale),
                     denivele_m: Math.round(denivelePositif)
                 });
+
+                if (optionsBiblio.enregistrerBiblio) {
+                    const titreXml = xmlDoc.getElementsByTagName('name')[0]?.textContent?.trim();
+                    const nomFinal = optionsBiblio.nomFichier || (titreXml ? `${titreXml}.gpx` : nomFichierCourant);
+                    try {
+                        await enregistrerGPXDansBibliotheque(xmlTexte, nomFinal, {
+                            source: 'perso',
+                            mode: modeActuel,
+                            distanceKm: distanceTotale,
+                            deniveleM: denivelePositif
+                        });
+                    } catch (err) {
+                        ouvrirBibliotheque(err.message);
+                    }
+                }
 
                 const maxPointsVisuels = 1500;
                 const pas = Math.max(1, Math.floor(latlngs.length / maxPointsVisuels));
