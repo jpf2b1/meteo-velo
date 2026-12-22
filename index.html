@@ -322,6 +322,24 @@
             transition: background-color 0.3s, color 0.3s;
         }
 
+        .troncon-marker {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: var(--troncon-accent);
+            color: #ffffff;
+            border: 2px solid #ffffff;
+            font-size: 11px;
+            font-weight: 900;
+            line-height: 1;
+            box-shadow: 0 2px 7px rgba(0, 0, 0, 0.38);
+            pointer-events: none;
+            user-select: none;
+        }
+
         .flag-badge {
             display: inline-flex;
             flex-direction: column;
@@ -482,6 +500,7 @@
         overlayPane.appendChild(chevronLayerEl);
 
         let traceGPXLayer = null, traceParcourueLayer = null, traceTronconLayer = null, graphiqueAltitude = null;
+        let marqueurTronconA = null, marqueurTronconB = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
         let marqueursDistance = [], marqueursExtremites = [];
@@ -756,8 +775,20 @@
         }
 
         // ------------- MODE TRONÇON / SÉLECTION A→B (SANS CONFLIT CUMUL) -------------
+        function retirerMarqueursTroncon() {
+            if (marqueurTronconA) {
+                map.removeLayer(marqueurTronconA);
+                marqueurTronconA = null;
+            }
+            if (marqueurTronconB) {
+                map.removeLayer(marqueurTronconB);
+                marqueurTronconB = null;
+            }
+        }
+
         function effacerTroncon() {
             indexDebutTroncon = null;
+            retirerMarqueursTroncon();
             if (traceTronconLayer) {
                 map.removeLayer(traceTronconLayer);
                 traceTronconLayer = null;
@@ -798,6 +829,7 @@
                 map.removeLayer(traceTronconLayer);
                 traceTronconLayer = null;
             }
+            retirerMarqueursTroncon();
 
             const banner = document.getElementById('troncon-info-banner');
             const texte = document.getElementById('troncon-info-texte');
@@ -830,6 +862,31 @@
                     lineJoin: 'round'
                 }).addTo(map);
                 traceTronconLayer.bringToFront();
+
+                const ptA = donneesGPX[stats.debut];
+                const ptB = donneesGPX[stats.fin];
+
+                marqueurTronconA = L.marker([ptA.lat, ptA.lon], {
+                    icon: L.divIcon({
+                        html: '<div class="troncon-marker">A</div>',
+                        className: '',
+                        iconSize: [24, 24],
+                        iconAnchor: [12, 12]
+                    }),
+                    interactive: false,
+                    zIndexOffset: 960
+                }).addTo(map);
+
+                marqueurTronconB = L.marker([ptB.lat, ptB.lon], {
+                    icon: L.divIcon({
+                        html: '<div class="troncon-marker">B</div>',
+                        className: '',
+                        iconSize: [24, 24],
+                        iconAnchor: [12, 12]
+                    }),
+                    interactive: false,
+                    zIndexOffset: 965
+                }).addTo(map);
             }
 
             const kmA = donneesGPX[stats.debut].distance.toFixed(1);
@@ -855,6 +912,7 @@
         document.getElementById('btn-sel-troncon').addEventListener('click', () => definirModeSelectionProfil('troncon'));
         document.getElementById('btn-clear-troncon').addEventListener('click', () => {
             indexDebutTroncon = null;
+            retirerMarqueursTroncon();
             if (traceTronconLayer) {
                 map.removeLayer(traceTronconLayer);
                 traceTronconLayer = null;
