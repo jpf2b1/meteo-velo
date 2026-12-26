@@ -592,7 +592,7 @@
                 <div class="stat-chip" id="chip-allure-velo">⏱️ <input type="number" id="vitesse-moyenne" class="input-vitesse" value="25.4" min="10" max="60" step="0.1"> km/h</div>
                 <div class="stat-chip" id="chip-allure-trail" style="display: none;">🏃 <input type="number" id="allure-trail" class="input-vitesse" value="5.9" min="2.5" max="20" step="0.1"> min/km GAP</div>
                 <div style="display:flex; gap:5px; align-items:center;">
-                    <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ Montées 🔽</button>
+                    <button id="btn-cols" class="btn-toggle" style="border-color:#e74c3c; color:#e74c3c;">⛰️ 0 Montées 🔽</button>
                     <button id="btn-toggle-legende" class="btn-toggle">Légende 🔼</button>
                     <button id="btn-reset-zoom" class="btn-reset">🔍 Rétablir</button>
                 </div>
@@ -666,6 +666,7 @@
         let scrubIndexEnAttente = null;
         let dernierPalierHaptique = null;
         let nomFichierCourant = 'trace.gpx';
+        let nombreMonteesDetectees = 0;
         let statsTrailCourantes = {
             distanceKm: 0,
             denivelePositifM: 0,
@@ -2141,6 +2142,20 @@
 
         const attendre = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+        function mettreAJourBoutonMontees(nb, ouverte = null) {
+            const btn = document.getElementById('btn-cols');
+            if (!btn) return;
+            const estOuverte = ouverte !== null
+                ? ouverte
+                : (document.getElementById('liste-montees')?.style.display === 'block');
+            const fleche = estOuverte ? '🔼' : '🔽';
+            btn.textContent = `⛰️ ${nb} Montées ${fleche}`;
+        }
+
+        function formaterTitreMontees(nb) {
+            return `${nb} Montées`;
+        }
+
         map.on('click', function(e) {
             if (donneesGPX.length === 0) return; 
             let indexPlusProche = 0;
@@ -2318,23 +2333,30 @@
         }
 
         async function afficherMonteesEtNoms(ascensionsDetectees, distTotale, listeWaypoints, sessionId) {
-            const conteneur = document.getElementById('liste-montees'); conteneur.innerHTML = ""; 
-            if (ascensionsDetectees.length === 0) {
-                conteneur.innerHTML = "<div style='text-align:center; padding:10px; color:var(--text-secondary); font-style:italic;'>Aucune difficulté majeure détectée.</div>"; return;
-            }
-            const entete = document.createElement('div');
+            const conteneur = document.getElementById('liste-montees'); conteneur.innerHTML = "";
             const isDark = document.body.getAttribute('data-theme') === 'dark';
             const coulTitre = isDark ? '#10ac84' : '#2980b9';
+            const titreSection = formaterTitreMontees(ascensionsDetectees.length);
 
-            entete.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid var(--shadow); padding-bottom:8px;"><strong style="color:${coulTitre}; font-size:15px;">⛰️ Profil des ascensions</strong><button id="btn-fermer-montees" style="background:none; border:none; font-size:16px; cursor:pointer; color:var(--text-primary); transition:transform 0.2s;">❌</button></div>`;
+            const entete = document.createElement('div');
+            entete.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid var(--shadow); padding-bottom:8px;"><strong id="titre-liste-montees" style="color:${coulTitre}; font-size:15px;">⛰️ ${titreSection}</strong><button id="btn-fermer-montees" style="background:none; border:none; font-size:16px; cursor:pointer; color:var(--text-primary); transition:transform 0.2s;">❌</button></div>`;
             conteneur.appendChild(entete);
 
             entete.querySelector('#btn-fermer-montees').addEventListener('click', function() {
-                conteneur.style.display = 'none'; document.getElementById('btn-cols').innerText = "⛰️ Montées 🔽"; 
+                conteneur.style.display = 'none';
+                mettreAJourBoutonMontees(ascensionsDetectees.length, false);
                 if (traceMonteeActive) { map.removeLayer(traceMonteeActive); traceMonteeActive = null; }
                 if (marqueurSommetActif) { map.removeLayer(marqueurSommetActif); marqueurSommetActif = null; }
                 setTimeout(() => { if(map) map.invalidateSize(); }, 100);
             });
+
+            if (ascensionsDetectees.length === 0) {
+                const vide = document.createElement('div');
+                vide.style.cssText = "text-align:center; padding:10px; color:var(--text-secondary); font-style:italic;";
+                vide.textContent = "Aucune difficulté majeure détectée.";
+                conteneur.appendChild(vide);
+                return;
+            }
 
             const seuilDeniveleRecherche = distTotale > 300 ? 80 : 30;
             let sommetsAchercher = [];
@@ -2604,6 +2626,11 @@
                 latlngsGlobaux = latlngsOptimises;
 
                 const ascensionsDetectees = analyserAscensions(dataAltitude, rawDistances, latlngs);
+                nombreMonteesDetectees = ascensionsDetectees.length;
+                const listeMonteesEl = document.getElementById('liste-montees');
+                const listeEstOuverte = listeMonteesEl?.style.display === 'block';
+                mettreAJourBoutonMontees(nombreMonteesDetectees, listeEstOuverte);
+
                 const seuilDeniveleMeteo = distanceTotale < 100 ? 80 : 150;
                 const grandsSommets = ascensionsDetectees.filter(m => m.denivele >= seuilDeniveleMeteo);
 
@@ -2673,10 +2700,14 @@
         document.getElementById('btn-cols').addEventListener('click', function() {
             const liste = document.getElementById('liste-montees');
             if (liste.style.display === 'none' || liste.style.display === '') {
-                liste.style.display = 'block'; this.innerText = "⛰️ Montées 🔼";
-                trackEvent('afficher_montees', { mode: modeActuel });
+                liste.style.display = 'block';
+                mettreAJourBoutonMontees(nombreMonteesDetectees, true);
+                const titreEl = document.getElementById('titre-liste-montees');
+                if (titreEl) titreEl.textContent = `⛰️ ${formaterTitreMontees(nombreMonteesDetectees)}`;
+                trackEvent('afficher_montees', { mode: modeActuel, nb_montees: nombreMonteesDetectees });
             } else {
-                liste.style.display = 'none'; this.innerText = "⛰️ Montées 🔽";
+                liste.style.display = 'none';
+                mettreAJourBoutonMontees(nombreMonteesDetectees, false);
                 if (traceMonteeActive) { map.removeLayer(traceMonteeActive); traceMonteeActive = null; }
                 if (marqueurSommetActif) { map.removeLayer(marqueurSommetActif); marqueurSommetActif = null; }
             }
