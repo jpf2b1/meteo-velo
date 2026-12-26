@@ -645,6 +645,7 @@
         let marqueurTronconA = null, marqueurTronconB = null;
         let traceMonteeActive = null, marqueurSommetActif = null;
         let marqueursVentParcours = [], donneesGPX = [], pointsMeteoParcours = [], latlngsGlobaux = [];
+        let altitudesLisseesCompletes = [], distancesCompletesGlobales = [];
         let marqueursDistance = [], marqueursExtremites = [];
         let indexPositionCycliste = null;
         let distanceCyclisteActuelle = 0; 
@@ -676,6 +677,80 @@
             cumulMinutesParPoint: [],
             cumulGapKmParPoint: []
         };
+
+        // ------------- LISSAGE & DÉNIVELÉ PAR HYSTÉRÉSIS (SOURCE UNIQUE CUMUL / TRONÇON) -------------
+        const DENIVELE_CONFIG = {
+            fenetre: 3,
+            seuil: 4
+        };
+
+        function lisserAltitude(alts, fenetre = DENIVELE_CONFIG.fenetre) {
+            if (!Array.isArray(alts) || alts.length === 0) return [];
+            const demi = Math.floor(Math.max(1, fenetre) / 2);
+            return alts.map((_, i) => {
+                let somme = 0;
+                let n = 0;
+                const debut = Math.max(0, i - demi);
+                const fin = Math.min(alts.length - 1, i + demi);
+                for (let j = debut; j <= fin; j++) {
+                    const v = alts[j];
+                    if (Number.isFinite(v)) {
+                        somme += v;
+                        n++;
+                    }
+                }
+                return n > 0 ? somme / n : 0;
+            });
+        }
+
+        function calculerDeniveleHysteresis(alts, debut = 0, fin = alts.length - 1, seuil = DENIVELE_CONFIG.seuil) {
+            if (!Array.isArray(alts) || alts.length === 0 || fin <= debut) return 0;
+            const iDebut = Math.max(0, Math.min(alts.length - 1, debut));
+            const iFin = Math.max(iDebut, Math.min(alts.length - 1, fin));
+            if (iFin <= iDebut) return 0;
+
+            let dPlus = 0;
+            let creux = alts[iDebut];
+            let sommet = alts[iDebut];
+            let enMontee = false;
+
+            for (let i = iDebut + 1; i <= iFin; i++) {
+                const alt = alts[i];
+                if (!Number.isFinite(alt)) continue;
+
+                if (!enMontee) {
+                    if (alt < creux) creux = alt;
+                    if (alt - creux >= seuil) {
+                        enMontee = true;
+                        sommet = alt;
+                    }
+                } else {
+                    if (alt > sommet) {
+                        sommet = alt;
+                    } else if (sommet - alt >= seuil) {
+                        dPlus += Math.max(0, sommet - creux);
+                        enMontee = false;
+                        creux = alt;
+                    }
+                }
+            }
+            if (enMontee) dPlus += Math.max(0, sommet - creux);
+            return Math.round(dPlus);
+        }
+
+        function trouverIndexDistancePlusProche(distances, kmCible) {
+            if (!Array.isArray(distances) || distances.length === 0) return 0;
+            let bestIdx = 0;
+            let bestDiff = Infinity;
+            for (let i = 0; i < distances.length; i++) {
+                const diff = Math.abs(distances[i] - kmCible);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
 
         // ------------- GESTION DE LA BASE DE DONNÉES LOCALE (IndexedDB v2 + LRU) -------------
         const GPX_LIMITS = {
@@ -1198,20 +1273,24 @@
             const fin = Math.min(donneesGPX.length - 1, Math.max(idxA, idxB));
             if (fin <= debut) return null;
 
-            const alts = graphiqueAltitude ? graphiqueAltitude.data.datasets[0].data : donneesGPX.map(() => 0);
-            const distKm = Math.max(0, donneesGPX[fin].distance - donneesGPX[debut].distance);
-            let dPlus = 0;
+            const kmDebut = donneesGPX[debut].distance;
+            const kmFin = donneesGPX[fin].distance;
+            const distKm = Math.max(0, kmFin - kmDebut);
 
-            for (let i = debut + 1; i <= fin; i++) {
-                const altPrev = Number.isFinite(alts[i - 1]) ? alts[i - 1] : 0;
-                const altCurr = Number.isFinite(alts[i]) ? alts[i] : 0;
-                const diff = altCurr - altPrev;
-                if (diff >= 2) dPlus += diff;
+            let dPlus = 0;
+            if (altitudesLisseesCompletes.length >= 2 && distancesCompletesGlobales.length === altitudesLisseesCompletes.length) {
+                const idxDebutComplet = trouverIndexDistancePlusProche(distancesCompletesGlobales, kmDebut);
+                const idxFinComplet = trouverIndexDistancePlusProche(distancesCompletesGlobales, kmFin);
+                dPlus = calculerDeniveleHysteresis(altitudesLisseesCompletes, idxDebutComplet, idxFinComplet, DENIVELE_CONFIG.seuil);
+            } else {
+                const alts = graphiqueAltitude ? graphiqueAltitude.data.datasets[0].data : donneesGPX.map(() => 0);
+                const altsLissees = lisserAltitude(alts, DENIVELE_CONFIG.fenetre);
+                dPlus = calculerDeniveleHysteresis(altsLissees, debut, fin, DENIVELE_CONFIG.seuil);
             }
 
             const penteMoy = distKm > 0.01 ? (dPlus / (distKm * 1000)) * 100 : 0;
-            const heureArriveeB = formaterHeureArriveePoint(donneesGPX[fin].distance);
-            return { debut, fin, distKm, dPlus: Math.round(dPlus), penteMoy, heureArriveeB };
+            const heureArriveeB = formaterHeureArriveePoint(kmFin);
+            return { debut, fin, distKm, dPlus, penteMoy, heureArriveeB };
         }
 
         function mettreAJourTraceTroncon() {
@@ -1350,18 +1429,10 @@
         }
 
         function obtenirConfigFlechesParZoom(zoom) {
-            if (zoom <= 10) {
-                return { espacementMinPx: 145, taillePx: 20, maxFleches: 40 };
-            }
-            if (zoom <= 11) {
-                return { espacementMinPx: 120, taillePx: 19, maxFleches: 55 };
-            }
-            if (zoom <= 12) {
-                return { espacementMinPx: 95, taillePx: 17, maxFleches: 75 };
-            }
-            if (zoom <= 14) {
-                return { espacementMinPx: 72, taillePx: 16, maxFleches: 120 };
-            }
+            if (zoom <= 10) return { espacementMinPx: 145, taillePx: 20, maxFleches: 40 };
+            if (zoom <= 11) return { espacementMinPx: 120, taillePx: 19, maxFleches: 55 };
+            if (zoom <= 12) return { espacementMinPx: 95, taillePx: 17, maxFleches: 75 };
+            if (zoom <= 14) return { espacementMinPx: 72, taillePx: 16, maxFleches: 120 };
             return { espacementMinPx: 58, taillePx: 16, maxFleches: 180 };
         }
 
@@ -2501,7 +2572,7 @@
             }
             
             let latlngs = [], labelsDistance = [], dataAltitude = [], rawDistances = [], distancesSegBrutes = [], pentesBrutes = [];
-            let distanceTotale = 0, denivelePositif = 0, derniereLat = null, derniereLon = null, derniereEle = null;
+            let distanceTotale = 0, derniereLat = null, derniereLon = null, derniereEle = null;
             let aAuMoinsUneEle = false;
             pointsMeteoParcours = []; donneesGPX = [];
             
@@ -2527,8 +2598,6 @@
                     const dist = calculerDistance(derniereLat, derniereLon, lat, lon);
                     distanceTotale += dist;
                     const diffEle = ele - derniereEle;
-                    const dPlusFiltre = diffEle >= 2 ? diffEle : 0;
-                    denivelePositif += dPlusFiltre;
                     distancesSegBrutes.push(dist);
                     const distMetres = dist * 1000;
                     pentesBrutes.push(distMetres > 1 ? (diffEle / distMetres) * 100 : 0);
@@ -2549,19 +2618,27 @@
                     if (currentSession !== sessionChargementId) return;
 
                     dataAltitude = altitudesReconstituees;
-                    denivelePositif = 0;
                     pentesBrutes = [0];
 
                     for (let i = 1; i < latlngs.length; i++) {
                         const distMetres = (rawDistances[i] - rawDistances[i - 1]) * 1000;
                         const diffEle = dataAltitude[i] - dataAltitude[i - 1];
-                        if (diffEle >= 2) denivelePositif += diffEle;
                         pentesBrutes.push(distMetres > 1 ? (diffEle / distMetres) * 100 : 0);
                     }
                 } catch (e) {
                     console.warn('Récupération altitude Open-Meteo impossible, conservation à 0 m :', e);
                 }
             }
+
+            // Source unique : lissage + hystérésis sur la trace complète
+            altitudesLisseesCompletes = lisserAltitude(dataAltitude, DENIVELE_CONFIG.fenetre);
+            distancesCompletesGlobales = rawDistances.slice();
+            const denivelePositif = calculerDeniveleHysteresis(
+                altitudesLisseesCompletes,
+                0,
+                altitudesLisseesCompletes.length - 1,
+                DENIVELE_CONFIG.seuil
+            );
 
             const pentesLisseesBrutes = lisserPentesSegments(pentesBrutes.slice(1), 2);
             let cumulGapBrut = 0;
@@ -2607,7 +2684,7 @@
                 for (let i = 0; i < latlngs.length; i += pas) {
                     latlngsOptimises.push(latlngs[i]);
                     labelsOptimises.push(labelsDistance[i]);
-                    altitudeOptimisee.push(dataAltitude[i]);
+                    altitudeOptimisee.push(altitudesLisseesCompletes[i]);
                     distancesOptimisees.push(rawDistances[i]);
                     donneesGPXOptimisees.push(donneesGPX[i]);
                     cumulGapOptimise.push(cumulGapBrutParPoint[i] ?? 0);
@@ -2616,7 +2693,7 @@
                     const last = latlngs.length - 1;
                     latlngsOptimises.push(latlngs[last]);
                     labelsOptimises.push(labelsDistance[last]);
-                    altitudeOptimisee.push(dataAltitude[last]);
+                    altitudeOptimisee.push(altitudesLisseesCompletes[last]);
                     distancesOptimisees.push(rawDistances[last]);
                     donneesGPXOptimisees.push(donneesGPX[last]);
                     cumulGapOptimise.push(cumulGapBrutParPoint[last] ?? 0);
@@ -2625,7 +2702,7 @@
                 donneesGPX = donneesGPXOptimisees;
                 latlngsGlobaux = latlngsOptimises;
 
-                const ascensionsDetectees = analyserAscensions(dataAltitude, rawDistances, latlngs);
+                const ascensionsDetectees = analyserAscensions(altitudesLisseesCompletes, rawDistances, latlngs);
                 nombreMonteesDetectees = ascensionsDetectees.length;
                 const listeMonteesEl = document.getElementById('liste-montees');
                 const listeEstOuverte = listeMonteesEl?.style.display === 'block';
