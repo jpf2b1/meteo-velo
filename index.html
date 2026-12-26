@@ -143,7 +143,6 @@
         }
         .btn-theme-toggle:active { transform: scale(0.9); }
 
-        /* ------------- BIBLIOTHÈQUE GPX LOCALE (TIROIR) ------------- */
         #library-drawer {
             display: none;
             position: fixed;
@@ -659,6 +658,7 @@
         let derniereTraceContexte = null;
         let distanceTotaleGPX = 0;
         let repriseEnCours = false;
+        let signatureGPXCharge = null;
         let timestampRecalageGPS = null;
         let distanceRecalageGPS = null;
         let scrubActif = false;
@@ -677,6 +677,44 @@
             cumulMinutesParPoint: [],
             cumulGapKmParPoint: []
         };
+
+        // ------------- CACHE MÉMOIRE MÉTÉO (ÉVITE LES SALVES SUR SIMULATIONS) -------------
+        const CACHE_METEO_TTL_MS = 30 * 60 * 1000; // 30 minutes
+        const cacheMeteoMemoire = new Map();
+        const requetesMeteoEnCours = new Map();
+
+        function cleCacheMeteo(type, lat, lon) {
+            return `${type}:${Number(lat).toFixed(2)}:${Number(lon).toFixed(2)}`;
+        }
+
+        async function recupererMeteoAvecCache(lat, lon, type = 'forecast') {
+            const cle = cleCacheMeteo(type, lat, lon);
+            const maintenant = Date.now();
+            const entree = cacheMeteoMemoire.get(cle);
+            if (entree && (maintenant - entree.ts) < CACHE_METEO_TTL_MS) {
+                return entree.data;
+            }
+
+            if (requetesMeteoEnCours.has(cle)) {
+                return requetesMeteoEnCours.get(cle);
+            }
+
+            const promesse = fetch(`${urlRelaisMeteo}/?lat=${lat}&lon=${lon}&type=${type}`)
+                .then(async (r) => {
+                    const data = await r.json().catch(() => null);
+                    if (!r.ok || !data) {
+                        throw new Error(data?.error || `Erreur météo (${r.status})`);
+                    }
+                    cacheMeteoMemoire.set(cle, { ts: Date.now(), data });
+                    return data;
+                })
+                .finally(() => {
+                    requetesMeteoEnCours.delete(cle);
+                });
+
+            requetesMeteoEnCours.set(cle, promesse);
+            return promesse;
+        }
 
         // ------------- LISSAGE & DÉNIVELÉ PAR HYSTÉRÉSIS (SOURCE UNIQUE CUMUL / TRONÇON) -------------
         const DENIVELE_CONFIG = {
@@ -755,8 +793,8 @@
         // ------------- GESTION DE LA BASE DE DONNÉES LOCALE (IndexedDB v2 + LRU) -------------
         const GPX_LIMITS = {
             maxItems: 30,
-            maxTotalBytes: 25 * 1024 * 1024, // 25 Mo
-            maxSingleFileBytes: 8 * 1024 * 1024 // 8 Mo max par trace
+            maxTotalBytes: 25 * 1024 * 1024,
+            maxSingleFileBytes: 8 * 1024 * 1024
         };
 
         const dbPromise = new Promise((resolve, reject) => {
@@ -1030,7 +1068,7 @@
             );
         }
 
-        async function reprendreDerniereTraceEtPosition() {
+        async function reprendreDerniereTraceEtPosition(forcerRechargement = false) {
             if (repriseEnCours) return;
             repriseEnCours = true;
             try {
@@ -1038,6 +1076,12 @@
                 if (!gpxHistorique) return;
 
                 document.getElementById('btn-reload').style.display = 'flex';
+                const signature = `${gpxHistorique.length}:${gpxHistorique.slice(0, 120)}:${gpxHistorique.slice(-120)}`;
+                if (!forcerRechargement && signature === signatureGPXCharge && donneesGPX.length > 0) {
+                    actualiserPositionGPSParcours(false, false);
+                    return;
+                }
+
                 const distancePrecedente = distanceCyclisteActuelle;
                 const recalageTsPrecedent = timestampRecalageGPS;
                 const recalageKmPrecedent = distanceRecalageGPS;
@@ -1077,20 +1121,20 @@
                     trackEvent('ouvrir_gpx_partage', { mode: modeActuel });
                 }
                 if (gpxHistorique) {
-                    await reprendreDerniereTraceEtPosition();
+                    await reprendreDerniereTraceEtPosition(true);
                 }
             }
         });
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
-                reprendreDerniereTraceEtPosition();
+                reprendreDerniereTraceEtPosition(false);
             }
         });
 
         window.addEventListener('pageshow', (event) => {
-            if (event.persisted || document.visibilityState === 'visible') {
-                reprendreDerniereTraceEtPosition();
+            if (event.persisted && document.visibilityState === 'visible') {
+                reprendreDerniereTraceEtPosition(false);
             }
         });
 
@@ -1148,7 +1192,6 @@
             importerFichierGPXVersBiblio(file, false);
             e.target.value = '';
         });
-        // -----------------------------------------------------------------------------
 
         function initDateDepart() {
             const dateInput = document.getElementById('date-depart');
@@ -1191,7 +1234,6 @@
             }
         });
 
-        // ------------- PARTIE DÉJÀ COURUE / ROULÉE SUR LA CARTE -------------
         function mettreAJourTraceParcourue() {
             if (traceParcourueLayer) {
                 map.removeLayer(traceParcourueLayer);
@@ -1225,7 +1267,6 @@
             }
         }
 
-        // ------------- MODE TRONÇON / SÉLECTION A→B (SANS CONFLIT CUMUL) -------------
         function retirerMarqueursTroncon() {
             if (marqueurTronconA) {
                 map.removeLayer(marqueurTronconA);
@@ -1396,7 +1437,6 @@
             effacerTroncon();
         });
 
-        // ------------- START / FINISH (DAMIER) ET FLÈCHES ADAPTATIVES -------------
         function creerSvgDamier(uidSuffix) {
             return `
                 <svg viewBox="0 0 28 22" aria-hidden="true">
@@ -1554,7 +1594,6 @@
             rafraichirChevronsEcran();
         }
 
-        // ------------- ENRICHISSEMENT ALTITUDE (OPEN-METEO ELEVATION) -------------
         async function recupererAltitudesOpenMeteo(latlngs) {
             const maxRequetesPoints = 600;
             const pasEchantillon = Math.max(1, Math.ceil(latlngs.length / maxRequetesPoints));
@@ -1643,7 +1682,6 @@
             return Number.isFinite(val) ? val : NaN;
         }
 
-        // ------------- GLISSER-COLORER SUR LE PROFIL D'ALTITUDE -------------
         function mettreAJourBulleScrub(index) {
             const hud = document.getElementById('scrub-hud');
             if (!hud || !donneesGPX[index] || !graphiqueAltitude) return;
@@ -1760,9 +1798,6 @@
                     if (modeSelectionProfil === 'troncon') {
                         mettreAJourTraceTroncon();
                     }
-                    if (pointsMeteoParcours.length > 0) {
-                        ajouterVentSurParcours(pointsMeteoParcours);
-                    }
                 }
                 setTimeout(masquerBulleScrub, 900);
             };
@@ -1778,7 +1813,6 @@
         }
         initialiserScrubProfil();
 
-        // ------------- MODE TRAIL : CALCUL GAP CALIBRÉ SUR SORTIE RÉFÉRENCE -------------
         function formaterTA(minutes) {
             const totalMins = Math.max(0, Math.round(minutes));
             const h = Math.floor(totalMins / 60);
@@ -2069,11 +2103,7 @@
                 return;
             }
             const [lat, lon] = latlngsGlobaux[0];
-            fetch(`${urlRelaisMeteo}/?lat=${lat}&lon=${lon}&type=weather`)
-                .then(async (r) => {
-                    if (!r.ok) return null;
-                    return r.json().catch(() => null);
-                })
+            recupererMeteoAvecCache(lat, lon, 'weather')
                 .then(data => {
                     if (modeActuel === 'trail' && data?.sys?.sunset) {
                         sunsetUnixTrail = data.sys.sunset;
@@ -2203,7 +2233,6 @@
                 ajouterVentSurParcours(pointsMeteoParcours);
             }
         });
-        // -----------------------------------------------------------------------------
 
         function calculerDistance(lat1, lon1, lat2, lon2) {
             const R = 6371, dLat = (lat2 - lat1) * Math.PI / 180, dLon = (lon2 - lon1) * Math.PI / 180;
@@ -2548,10 +2577,10 @@
             }
         }
 
-        // ---------- FONCTION PRINCIPALE DE LECTURE DU GPX ----------
         async function traiterGPX(xmlTexte, optionsBiblio = {}) {
             sessionChargementId++;
             const currentSession = sessionChargementId;
+            signatureGPXCharge = `${xmlTexte.length}:${xmlTexte.slice(0, 120)}:${xmlTexte.slice(-120)}`;
             sunsetUnixTrail = null;
             reinitialiserRecalageGPS();
             masquerBulleScrub();
@@ -2630,7 +2659,6 @@
                 }
             }
 
-            // Source unique : lissage + hystérésis sur la trace complète
             altitudesLisseesCompletes = lisserAltitude(dataAltitude, DENIVELE_CONFIG.fenetre);
             distancesCompletesGlobales = rawDistances.slice();
             const denivelePositif = calculerDeniveleHysteresis(
@@ -2844,10 +2872,9 @@
 
                 const hArrivee = calculerHeureArriveePoint(pt.km, estTrail, vitMoy, tempsDepart);
 
-                fetch(`${urlRelaisMeteo}/?lat=${pt.lat}&lon=${pt.lon}&type=forecast`)
-                .then(async (r) => {
-                    const data = await r.json().catch(() => null);
-                    if (!r.ok || !data || !Array.isArray(data.list) || data.list.length === 0) {
+                recupererMeteoAvecCache(pt.lat, pt.lon, 'forecast')
+                .then((data) => {
+                    if (!data || !Array.isArray(data.list) || data.list.length === 0) {
                         return;
                     }
 
@@ -3134,11 +3161,10 @@
                     }
                 }
 
-                fetch(`${urlRelaisMeteo}/?lat=${lat}&lon=${lon}&type=weather`)
-                .then(async (r) => {
-                    const data = await r.json().catch(() => null);
-                    if (!r.ok || !data || !data.main) {
-                        throw new Error(data?.error || `Erreur météo (${r.status})`);
+                recupererMeteoAvecCache(lat, lon, 'weather')
+                .then((data) => {
+                    if (!data || !data.main) {
+                        throw new Error(data?.error || 'Erreur météo');
                     }
                     if (modeActuel === 'trail' && data?.sys?.sunset) {
                         sunsetUnixTrail = data.sys.sunset;
